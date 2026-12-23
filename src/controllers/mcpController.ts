@@ -3,19 +3,12 @@ import * as db from '../config/db.js';
 import { recordAudit } from '../utils/audit.js';
 import { embedText, toVectorLiteral, normalizeModelName } from '../utils/embeddings.js';
 import { getCoverage } from '../utils/embeddingCoverage.js';
-import { getDecryptedOpenRouterKey } from '../utils/userKeys.js';
+import { getDecryptedOpenRouterKey, missingKeyMessage } from '../utils/userKeys.js';
 import { ingestFile, ALLOWED_EXTENSIONS, isAllowedFilename } from '../utils/fileIngest.js';
-import { canWrite, canAdminister } from '../utils/roles.js';
-import { httpError, type MemberRole } from '../types/http.js';
-
-const { pool } = db;
-
-/** The caller's standing on the token's project, resolved from server-side data only. */
-interface TokenAccess {
-  isOwner: boolean;
-  role: MemberRole | null;
-  ownerId: string;
-}
+import { loadAccess } from '../utils/documentAccess.js';
+import { findUserByIdentifier, upsertMember } from '../utils/members.js';
+import { canAdminister, isMemberRole, MEMBER_ROLES } from '../utils/roles.js';
+import { httpError, type DocumentAccess } from '../types/http.js';
 
 interface ChunkRow {
   id: string;
@@ -32,9 +25,7 @@ interface ProjectSummaryRow {
   updated_at: Date;
 }
 
-const NO_KEY_MESSAGE =
-  'No OpenRouter API key configured for your account. Add your own key in the ' +
-  'web app (Profile → OpenRouter API key) before using semantic search.';
+const NO_KEY_MESSAGE = missingKeyMessage('using semantic search');
 
 /**
  * Fetch a project's currently selected embedding model, in the canonical
@@ -243,12 +234,8 @@ export async function addKnowledge(
 
     // Content and vector are separate rows, written together so a chunk is
     // never stored without the embedding this request just paid for.
-    const client = await pool.connect();
-    let chunk: ChunkRow;
-    try {
-      await client.query('BEGIN');
-
-      const chunkRes = await client.query<ChunkRow>(
+    const chunk = await db.withTransaction(async (client) => {
+      const { rows } = await client.query<ChunkRow>(
         `INSERT INTO document_chunks (document_id, content, chunk_index)
          VALUES (
            $1,
@@ -261,22 +248,16 @@ export async function addKnowledge(
          RETURNING id, chunk_index, content, created_at`,
         [projectId, text]
       );
-      chunk = chunkRes.rows[0];
 
       await client.query(
         `INSERT INTO document_chunk_embeddings (chunk_id, model_name, embedding, dimensions)
          VALUES ($1, $2, $3::vector, $4)
          ON CONFLICT (chunk_id, model_name) DO NOTHING`,
-        [chunk.id, model, toVectorLiteral(vector), vector.length]
+        [rows[0].id, model, toVectorLiteral(vector), vector.length]
       );
 
-      await client.query('COMMIT');
-    } catch (txErr) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw txErr;
-    } finally {
-      client.release();
-    }
+      return rows[0];
+    });
 
     chunk.embedding_model = model;
 
@@ -295,9 +276,6 @@ export async function addKnowledge(
   }
 }
 
-// Roles a member may be granted.
-const ALLOWED_MEMBER_ROLES: readonly MemberRole[] = ['editor', 'viewer', 'admin'];
-
 /**
  * Resolve the token's project and the token user's standing in it.
  *
@@ -311,24 +289,10 @@ const ALLOWED_MEMBER_ROLES: readonly MemberRole[] = ['editor', 'viewer', 'admin'
  * caller is. Throws 404 when the project does not exist.
  *
  */
-async function loadTokenAccess(projectId: string, userId: string): Promise<TokenAccess> {
-  const { rows } = await db.query<{ owner_id: string; is_owner: boolean; member_role: MemberRole | null }>(
-    `SELECT d.owner_id,
-            (d.owner_id = $2) AS is_owner,
-            (SELECT dm.role FROM document_members dm
-              WHERE dm.document_id = d.id AND dm.user_id = $2) AS member_role
-     FROM documents d
-     WHERE d.id = $1`,
-    [projectId, userId]
-  );
-  if (!rows[0]) {
-    throw httpError('Project not found', 404);
-  }
-  return {
-    isOwner: rows[0].is_owner,
-    role: rows[0].member_role,
-    ownerId: rows[0].owner_id,
-  };
+async function loadTokenAccess(projectId: string, userId: string): Promise<DocumentAccess> {
+  const access = await loadAccess(projectId, userId);
+  if (!access) throw httpError('Project not found', 404);
+  return access;
 }
 
 /**
@@ -339,9 +303,9 @@ async function loadTokenAccess(projectId: string, userId: string): Promise<Token
  * 'editor' or 'admin' role. A 'viewer' token cannot reach a write tool.
  *
  */
-async function assertProjectWrite(projectId: string, userId: string): Promise<TokenAccess> {
+async function assertProjectWrite(projectId: string, userId: string): Promise<DocumentAccess> {
   const access = await loadTokenAccess(projectId, userId);
-  if (!canWrite(access.isOwner, access.role)) {
+  if (!access.canEdit) {
     throw httpError(
       'Forbidden: writing requires the project owner, or an editor or admin role',
       403
@@ -359,9 +323,9 @@ async function assertProjectWrite(projectId: string, userId: string): Promise<To
  * the token's user is the owner or a member with the 'admin' role.
  *
  */
-async function assertProjectAdmin(projectId: string, userId: string): Promise<TokenAccess> {
+async function assertProjectAdmin(projectId: string, userId: string): Promise<DocumentAccess> {
   const access = await loadTokenAccess(projectId, userId);
-  if (!canAdminister(access.isOwner, access.role)) {
+  if (!canAdminister(access.isOwner, access.memberRole)) {
     throw httpError('Forbidden: you must be the project owner or an admin', 403);
   }
   return access;
@@ -492,42 +456,29 @@ export async function addProjectMember(
     const { userId, tokenId, projectId } = req.apiToken!;
     const { identifier, role = 'editor' } = (req.body || {}) as {
       identifier?: unknown;
-      role?: MemberRole;
+      role?: unknown;
     };
     if (!identifier || !String(identifier).trim()) {
       return res.status(400).json({ error: 'identifier (username or email) is required' });
     }
-    if (!ALLOWED_MEMBER_ROLES.includes(role)) {
+    if (!isMemberRole(role)) {
       return res
         .status(400)
-        .json({ error: `role must be one of: ${ALLOWED_MEMBER_ROLES.join(', ')}` });
+        .json({ error: `role must be one of: ${MEMBER_ROLES.join(', ')}` });
     }
 
-    const { ownerId } = await assertProjectAdmin(projectId, userId);
+    const access = await assertProjectAdmin(projectId, userId);
 
     const target = String(identifier).trim();
-    const userResult = await db.query<{ id: string; username: string; email: string }>(
-      `SELECT id, username, email FROM users WHERE username = $1 OR email = $1`,
-      [target]
-    );
-    const user = userResult.rows[0];
+    const user = await findUserByIdentifier(target);
     if (!user) {
       return res.status(404).json({ error: `No user found matching "${target}"` });
     }
-    if (user.id === ownerId) {
+    if (user.id === access.document.owner_id) {
       return res.status(409).json({ error: 'That user already owns this project' });
     }
 
-    const { rows } = await db.query(
-      `INSERT INTO document_members (document_id, user_id, role)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (document_id, user_id)
-       DO UPDATE SET role = EXCLUDED.role
-       RETURNING user_id, role, added_at`,
-      [projectId, user.id, role]
-    );
-
-    const member = { ...rows[0], username: user.username, email: user.email };
+    const member = await upsertMember(projectId, user, role);
 
     await recordAudit({
       userId,

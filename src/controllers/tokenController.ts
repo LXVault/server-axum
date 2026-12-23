@@ -1,49 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 import * as db from '../config/db.js';
 import { generateRawToken, hashToken } from '../utils/apiToken.js';
-
-interface ProjectRow {
-  id: string;
-  title: string;
-  owner_id: string;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid, loadAccess } from '../utils/documentAccess.js';
 
 // How long a freshly issued or rotated project token stays valid. A token is
 // revocable by hand at any time; this is the ceiling for one nobody revokes.
 const TOKEN_TTL_DAYS = 90;
-
-function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_RE.test(value);
-}
-
-/**
- * Resolve a project (document) and whether the caller may access it.
- * A user can manage a token for a project they own OR are a member of.
- * @returns null when not found.
- */
-async function loadProjectAccess(
-  projectId: string,
-  userId: string
-): Promise<{ project: ProjectRow; hasAccess: boolean } | null> {
-  const { rows } = await db.query<ProjectRow & { is_owner: boolean; is_member: boolean }>(
-    `SELECT d.id,
-            d.title,
-            d.owner_id,
-            (d.owner_id = $2) AS is_owner,
-            EXISTS (
-              SELECT 1 FROM document_members dm
-              WHERE dm.document_id = d.id AND dm.user_id = $2
-            ) AS is_member
-     FROM documents d
-     WHERE d.id = $1`,
-    [projectId, userId]
-  );
-  if (!rows[0]) return null;
-  const { is_owner: isOwner, is_member: isMember, ...project } = rows[0];
-  return { project, hasAccess: isOwner || isMember };
-}
 
 /**
  * GET /api/tokens (protected)
@@ -90,9 +52,9 @@ export async function getProjectToken(
     const { id } = req.params;
     if (!isUuid(id)) return res.status(400).json({ error: 'Invalid project id' });
 
-    const access = await loadProjectAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.hasAccess) {
+    if (!access.isOwner && !access.isMember) {
       return res.status(403).json({ error: 'You do not have access to this project' });
     }
 
@@ -126,9 +88,9 @@ export async function generateProjectToken(
     const { id } = req.params;
     if (!isUuid(id)) return res.status(400).json({ error: 'Invalid project id' });
 
-    const access = await loadProjectAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.hasAccess) {
+    if (!access.isOwner && !access.isMember) {
       return res.status(403).json({ error: 'You do not have access to this project' });
     }
 
@@ -137,7 +99,7 @@ export async function generateProjectToken(
     const tokenName =
       req.body && req.body.name && String(req.body.name).trim()
         ? String(req.body.name).trim().slice(0, 100)
-        : `${access.project.title} token`;
+        : `${access.document.title} token`;
 
     // One token per (user, project): rotate in place on conflict.
     // expires_at is set on issue and again on rotation, so a token is never a
@@ -162,7 +124,7 @@ export async function generateProjectToken(
       // Surface the raw token exactly once — it cannot be retrieved later.
       token: rawToken,
       tokenInfo: rows[0],
-      project: { id: access.project.id, title: access.project.title },
+      project: { id: access.document.id, title: access.document.title },
     });
   } catch (err) {
     return next(err);

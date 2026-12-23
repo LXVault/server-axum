@@ -3,7 +3,7 @@
 // validation, text extraction, chunking, embedding and persistence so the two
 // entry points behave identically.
 
-import { pool } from '../config/db.js';
+import { withTransaction } from '../config/db.js';
 import { embedText, toVectorLiteral, normalizeModelName } from './embeddings.js';
 import { httpError } from '../types/http.js';
 
@@ -219,10 +219,7 @@ export async function ingestFile({
     vectors.push(await embedText({ apiKey, model: modelName, input: piece }));
   }
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
+  return withTransaction(async (client) => {
     const fileRes = await client.query<DocumentFileRow>(
       `INSERT INTO document_files (document_id, uploaded_by, filename, file_type, byte_size, chunk_count)
        VALUES ($1, $2, $3, $4, $5, $6)
@@ -265,12 +262,6 @@ export async function ingestFile({
       [projectId]
     );
 
-    await client.query('COMMIT');
     return file;
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw err;
-  } finally {
-    client.release();
-  }
+  });
 }

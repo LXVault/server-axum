@@ -2,13 +2,11 @@ import type { NextFunction, Request, Response } from 'express';
 import * as db from '../config/db.js';
 import { recordAudit } from '../utils/audit.js';
 import { ingestFile, ALLOWED_EXTENSIONS, type DocumentFileRow } from '../utils/fileIngest.js';
-import { getDecryptedOpenRouterKey } from '../utils/userKeys.js';
+import { getDecryptedOpenRouterKey, missingKeyMessage } from '../utils/userKeys.js';
 import { isUuid, loadAccess } from '../utils/documentAccess.js';
 import type { HttpError } from '../types/http.js';
 
-const NO_KEY_MESSAGE =
-  'No OpenRouter API key configured for your account. Add your own key in the ' +
-  'web app (Profile → OpenRouter API key) before uploading files.';
+const NO_KEY_MESSAGE = missingKeyMessage('uploading files');
 
 /**
  * Reduce an ingestion failure to something safe to hand back.

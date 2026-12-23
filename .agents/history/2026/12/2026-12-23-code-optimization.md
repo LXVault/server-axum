@@ -47,3 +47,15 @@ here, because a version needs their approval.
 * `documentController.ts` and `authController.ts` each hold one concept.
 
 ## Landed
+
+### Task 1: `refactor/project-access`
+
+* `loadAccess` and `isUuid` in `src/utils/documentAccess.ts` replace the copies in the token,
+  project model and MCP controllers.
+* `src/utils/members.ts` holds the user lookup and the member write that the web and MCP
+  add-member routes each had.
+* `withTransaction` in `src/config/db.ts` replaces three hand-written transaction blocks.
+* `missingKeyMessage` in `src/utils/userKeys.ts` replaces three near-identical messages.
+* `PG_POOL_MAX`, `PG_IDLE_TIMEOUT` and `AUTO_MIGRATE` are read in `src/config/env.ts`.
+* One visible difference: the MCP route's invalid-role message lists the roles as
+  `viewer, editor, admin`, the order the web route uses, instead of `editor, viewer, admin`.

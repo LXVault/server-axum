@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pool } from './db.js';
+import config from './env.js';
 
 // Path to the canonical schema. This file compiles to dist/config/migrate.js,
 // which sits at the same depth below the repository root as src/config/ did,
@@ -19,7 +20,7 @@ const SCHEMA_PATH = path.join(__dirname, '..', '..', 'db', 'init.sql');
  * Set AUTO_MIGRATE=false to disable (e.g. if you manage the schema yourself).
  */
 export async function runMigrations(): Promise<void> {
-  if (process.env.AUTO_MIGRATE === 'false') {
+  if (!config.autoMigrate) {
     console.log('[migrate] skipped (AUTO_MIGRATE=false)');
     return;
   }
