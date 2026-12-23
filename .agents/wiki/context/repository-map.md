@@ -95,7 +95,8 @@ when reporting rather than implying the suite covered it.
   add an index without fixing the dimension first.
 * **A chunk's text and its vector are different rows.** `document_chunks` is content;
   `document_chunk_embeddings` is one vector per `(chunk_id, model_name)`. Writing a chunk
-  means writing both, in one transaction.
+  means writing both, in one transaction, through `insertChunks` in
+  `src/utils/chunkStore.ts`, which batches the rows.
 * **A chunk count is not a searchable count.** Search only sees chunks with a vector for
   the project's current model, so report coverage from
   `src/utils/embeddingCoverage.ts` rather than counting chunks and implying they are all

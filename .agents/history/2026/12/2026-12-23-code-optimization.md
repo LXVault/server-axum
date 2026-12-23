@@ -59,3 +59,11 @@ here, because a version needs their approval.
 * `PG_POOL_MAX`, `PG_IDLE_TIMEOUT` and `AUTO_MIGRATE` are read in `src/config/env.ts`.
 * One visible difference: the MCP route's invalid-role message lists the roles as
   `viewer, editor, admin`, the order the web route uses, instead of `editor, viewer, admin`.
+
+### Task 2: `perf/embedding-insert`
+
+* `src/utils/chunkStore.ts` writes chunks and vectors 100 rows per statement. File ingestion,
+  the MCP add-knowledge route and the backfill all use it.
+* Measured on a 935-chunk upload against a local PostgreSQL 16: 1,879 statements before, 28
+  after. The gain grows with the distance to the database, since each statement is a round
+  trip.
