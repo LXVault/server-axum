@@ -10,173 +10,112 @@ Read this before editing anything in `mcp-rag-server`. Underlying facts live onc
 
 ## What this is
 
-An Express.js JSON API over PostgreSQL with pgvector. It backs two clients: the React web
-app in `LXVault/client-reactjs` and the MCP server in `LXVault/mcp`. Both talk to the same
-routes under `/api`. Concepts and vocabulary:
+A JSON API in Rust, on axum and sqlx, over PostgreSQL with pgvector. It backs two clients:
+the React web app in `LXVault/client-reactjs` and the MCP server in `LXVault/mcp`. Both talk
+to the same routes under `/api`. Concepts and vocabulary:
 [`../../../wiki/information/overview.md`](../../../wiki/information/overview.md).
+
+It replaced an Express server on 2026-12-23. History from before that names
+`.js` and `.ts` files that no longer exist; `git show 244260c:src/...` still has them.
 
 ## Layout
 
 | Path | Holds |
 |---|---|
-| `src/index.ts` | Boot. Starts the listener, runs a database health check, applies the schema, wires graceful shutdown. |
-| `src/app.ts` | The Express app: CORS policy, JSON body limit, `/health`, the `/api` mount, the 404 and error handlers. |
-| `src/config/db.ts` | The `pg` pool, `healthCheck`, and `withTransaction`, which every multi-statement write goes through. |
-| `src/config/env.ts` | Every environment variable, each with a fallback so the app boots without a `.env` in development. In production the fallback secrets are refused and the process exits. |
-| `src/config/migrate.ts` | Reads `db/init.sql` and applies it on boot unless `AUTO_MIGRATE=false`. |
-| `src/types/` | `http.ts`: shared shapes and `httpError()`. `express.d.ts`: `req.user`, `req.apiToken`, `req.documentAccess`. |
-| `src/routes/` | Path to controller wiring, one file per feature, aggregated by `routes/index.js`. |
-| `src/controllers/` | Validation, authorization and SQL. The MCP surface is two files: `mcpController.ts` for the project and its members, `mcpKnowledgeController.ts` for search and ingestion. |
-| `src/utils/` | Logic shared by more than one controller: embeddings, file ingestion, crypto (scrypt + AES-256-GCM for stored secrets), JWT, audit, user keys, API tokens, roles, document access, the MCP token guards, members. |
-| `src/middleware/` | `auth.ts` for JWT, `apiToken.ts` for per project tokens, `documentAccess.ts` for project authorization ahead of the upload parser, `rateLimit.ts` for the request budgets. |
-| `db/init.sql` | The one and only schema definition. Idempotent by construction. |
-
-## Entry points
-
-* Process start: `src/index.ts`.
-* HTTP surface: `src/app.ts`, then `src/routes/index.ts` for everything under `/api`.
-* Schema: `db/init.sql`. Nothing else defines a table.
+| `src/main.rs` | Boot: configuration, listener, database check, schema, graceful shutdown. Also the entry of the PDF child process. |
+| `src/serve.rs` | The accept loop, with the connection time limits `axum::serve` does not have. |
+| `src/app.rs` | `App`, the state every handler shares, and the service around the routes: CORS, security headers, body limit, `/health`, 404, error logging. |
+| `src/config.rs` | Every environment variable, its fallback, and the production guards. |
+| `src/db.rs` | The pool, `apply_schema`, and `Timestamp`, which every date in an answer uses. |
+| `src/routes/` | One file per feature, holding its handlers and their SQL. `mod.rs` maps paths to them and gives each group its request budget. |
+| `src/http/` | What stands between a request and a handler: `auth.rs`, `body.rs`, `client_ip.rs`, `rate_limit.rs`, `drain.rs`, `error.rs`. |
+| `src/services/` | Logic more than one handler needs: access, roles, members, embeddings, chunks, coverage, file ingestion, PDF text, crypto, passwords, sessions, tokens, audit. |
+| `db/init.sql` | The one and only schema definition. Idempotent by construction, and compiled into the program. |
+| `tests/api.rs` | End-to-end tests: the real program, over HTTP, on a real database. |
 
 ## Running and verifying
 
 ```
-npm install
-npm run dev          # tsx watch src/index.ts on PORT, default 4000
+cargo run            # PORT, default 4000
 curl localhost:4000/health
-npm test             # build, typecheck, unit tests, then the harnesses on dist/
+cargo test
+cargo clippy --all-targets
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres cargo test -- --include-ignored
 ```
 
-The server needs a PostgreSQL database with the `vector` extension available. Full setup,
-including the connection string and the Docker path:
-[`../../../wiki/environments/setup.md`](../../../wiki/environments/setup.md).
+Full setup, including the database: [`../../../wiki/environments/setup.md`](../../../wiki/environments/setup.md).
 
-**`npm test` is the regression check.** It builds, type-checks, runs the unit tests and
-runs the four harnesses against `dist/`. None of it touches a real database, so a schema or
-SQL change still needs a boot against pgvector and the affected route exercised; say so
-when reporting rather than implying the suite covered it.
+**Plain `cargo test` skips the database tests.** A change to SQL, the schema or a handler is
+not verified until the last command has run. SQL is checked when it runs, not when it
+compiles.
 
 ## Gotchas
 
-* **The build emits CommonJS on purpose.** `tsconfig.json` uses `NodeNext` under
-  `"type": "commonjs"`, so `import` in `src/` becomes `require` in `dist/`. The
-  harnesses swap the pg pool in through `require.cache`; switching the package to ESM
-  breaks every one of them. Relative imports in `src/` carry `.js`, which `tsc` resolves
-  to the `.ts` file.
-* **`config/env.ts` and `app.ts` use a default export.** From compiled CommonJS that is
-  `require('./dist/config/env').default`, which is how the harnesses read it.
-* **Express 5 hands a `*name` wildcard over as an array.** `req.params.model` on
-  `DELETE /api/documents/:id/embeddings/*model` is `['openai', 'text-embedding-3-small']`,
-  so `normalizeModelName` returns null and the route answers 400 for every model. Known
-  and not yet fixed.
-
-* **The schema runs on every boot.** Any statement you add to `db/init.sql` executes
-  against databases that already hold rows, every time the process starts. If it is not
-  idempotent it is a bug that only shows up in production.
+* **The schema runs on every boot.** Any statement you add to `db/init.sql` executes against
+  databases that already hold rows, every time the process starts. If it is not idempotent
+  it is a bug that only shows up in production. It goes through the simple query protocol in
+  one call, so it takes no bind parameters.
 * **`documents` is the projects table.** A project, a document and a knowledge base are one
   row. The API, the client and the tokens all key off it.
-* **Two auth paths.** `req.user` comes from a JWT, `req.apiToken` from a per project token.
-  MCP controllers must resolve identity and project from `req.apiToken` alone; see
+* **Two ways to be someone.** `SessionUser` comes from a JWT and `ProjectToken` from a
+  project token. An MCP handler takes the user and the project from `ProjectToken` alone; see
   [`../../rules/repository.md`](../../rules/repository.md) for why that is a security
-  invariant rather than a style preference.
-* **Role checks go through `src/utils/roles.ts`.** `canWrite` and `canAdminister` are the
-  only two questions, and they take ownership as a separate flag because the owner is
-  `documents.owner_id`, not a role. Writing an inline `isOwner || role === 'admin'` puts
-  you back at the bug that file exists to prevent. Administration is stricter than writing
-  on purpose: an editor that could grant roles could promote itself.
-* **A project token is re-checked against live membership on every request.** The query in
-  `src/middleware/apiToken.ts` joins `document_members` and refuses a token whose user no
-  longer owns or belongs to the project. Removing that join silently turns removal back
-  into something that needs a separate revoke, and the role it exposes comes from the same
-  row, so a demotion takes effect on the next call too.
-* **No server owned OpenRouter key.** Embedding calls spend the acting user's key. Code
-  paths that assume a key is always present are wrong; a missing key is a `412`.
-* **The `embedding` column has no dimension and no ANN index.** That is deliberate, so
-  projects can pick models of different sizes and hold rows for two of them at once. Do not
-  add an index without fixing the dimension first.
-* **A chunk's text and its vector are different rows.** `document_chunks` is content;
-  `document_chunk_embeddings` is one vector per `(chunk_id, model_name)`. Writing a chunk
-  means writing both, in one transaction, through `insertChunks` in
-  `src/utils/chunkStore.ts`, which batches the rows.
-* **A chunk count is not a searchable count.** Search only sees chunks with a vector for
-  the project's current model, so report coverage from
-  `src/utils/embeddingCoverage.ts` rather than counting chunks and implying they are all
-  reachable.
-* **The whole schema is sent through the simple query protocol** in one `pool.query(sql)`,
-  so `db/init.sql` must contain no bind parameters.
-* **Middleware order on the upload route is load-bearing.** `requireDocumentWrite` must
-  stay ahead of `handleUpload` on `POST /api/documents/:id/files`. `multer` buffers into
-  memory, so authorizing after it means the caller has already made the process hold the
-  whole upload. This is easy to "tidy up" and silently reintroduces a 200 MB allocation by
-  an unauthorized caller.
-* **There is one access query, in `src/utils/documentAccess.ts`.** Every
-  controller and the upload middleware call `loadAccess`, the MCP guards included. A second
-  copy is the failure mode; extend the helper instead.
-* **An upload is bounded by chunk count, not just byte size.** `MAX_FILE_BYTES` caps the
-  input but not the work: 10 MB of dense text is roughly 11,000 chunks and one embedding
-  call each. `MAX_CHUNKS_PER_FILE` in `fileIngest.ts` is the check that matters, and it
-  must stay *before* the embedding loop — that ordering is the whole point.
-* **`TRUST_PROXY` is a number, never `true`.** It decides whether `X-Forwarded-For` is
-  believed, and every rate limit in the app rests on `req.ip` being the client. `true`
-  trusts the last hop, which is the caller, and is rejected outright in `config/env.ts`.
-  The default is `1`, which is right for the deployed app behind Render; set it to `0` or
-  empty for `npm run dev` straight against the app, or to `2` behind your own nginx.
-* **A multer limit is a `413`, not a `400`.** `LIMIT_STATUS` in `src/routes/documents.ts`
-  maps each `LIMIT_*` code to the status it deserves. Adding a limit without a row there
-  silently degrades it to 400.
-* **Limiter order in `src/routes/index.ts` is load-bearing.** A `use` that matches ends the
-  walk down that router, so `/auth` and `/mcp` are mounted *above* `router.use(apiLimiter)`
-  and carry their own budgets. Move `apiLimiter` to the top and the 60/min general cap
-  applies to a 10/15min sign-in limiter and a 120/min MCP surface alike, which both
-  breaks the intent and leaves the tighter budget unenforceable. The four limiters live in
-  `src/middleware/rateLimit.ts`; the budgets are in
+  invariant.
+* **Order the arguments of a handler with the body last.** axum runs extractors left to
+  right, so `SessionUser` before `Fields` refuses a stranger before reading what they sent.
+* **The upload handler takes the raw `Request`.** It opens the multipart body only after the
+  access check. Taking `Multipart` as an argument would hold up to 200 MB for someone who is
+  about to be refused.
+* **Role checks go through `src/services/roles.rs`.** `can_write` and `can_administer` are
+  the only two questions, and `Access` in `src/services/access.rs` asks them for a loaded
+  project. Administration is stricter than writing on purpose: an editor who could grant
+  roles could promote themselves.
+* **A project token is checked against live membership on every request.** The query is in
+  `src/http/auth.rs`. Without that join, removing someone would not stop their token.
+* **A session is more than a signature.** `SessionUser` reads `users` on every request,
+  because a deleted user's token must stop working and `ver` must match `token_version` or
+  logout revokes nothing.
+* **Sign-in timing is a security property.** `Passwords::matches` does one bcrypt comparison
+  whether or not the account exists. Returning early for an unknown account tells anyone
+  with a clock which accounts exist.
+* **No server owned OpenRouter key.** Embedding calls spend the acting user's key. A missing
+  key is a `412`.
+* **A chunk's text and its vector are different rows.** `document_chunks` is content and
+  `document_chunk_embeddings` is one vector per `(chunk_id, model_name)`. Write both in one
+  transaction, through `chunks::insert`.
+* **A chunk count is not a searchable count.** Search only sees chunks with a vector for the
+  project's current model, so report `src/services/coverage.rs` beside a count.
+* **The `embedding` column has no dimension and no ANN index,** so projects can use models of
+  different sizes. Do not add an index without fixing the dimension first.
+* **An upload is bounded by chunk count, not only by size.** `MAX_CHUNKS_PER_FILE` in
+  `src/services/files.rs` must stay before the first embedding call.
+* **A PDF is read in a child process,** this same program with one argument. A panic, a stack
+  overflow or a loop in a PDF crate then costs one file. Do not call the crates directly, and
+  do not set `panic = "abort"`: the child relies on catching a panic to try its second reader.
+* **`TRUST_PROXY` is a number, never `true`.** Every rate limit rests on it. The default of
+  `1` is right behind Render; use `0` for `cargo run` with no proxy.
+* **Sign-in counts failures, not attempts.** The handler spends the budget first and refunds
+  it on success, so concurrent guesses cannot all slip in before the first is counted.
+* **Bcrypt and scrypt go through `src/services/cpu.rs`.** It keeps them off the async threads
+  and runs four at a time. `spawn_blocking` alone starts hundreds, and each scrypt holds
+  32 MiB.
+* **`encrypt` never uses the derived-key cache.** Its salt is new, so it can never be a hit
+  and would only push out entries that can.
+* **A stored key with no `key_kdf` is old, not corrupt.** It opens through a single SHA-256
+  and is rewritten under scrypt the first time it is read. That rewrite is best effort and
+  must not fail the request. The two columns must stay nullable, because `db/init.sql` runs
+  against databases that hold such rows.
+* **The single SHA-256 in `src/services/api_tokens.rs` is correct.** It hashes 32 random
+  bytes, so there is nothing for a slow hash to protect.
+* **`sslmode` keeps node-postgres's meaning,** not libpq's; see `split_ssl_mode` in
+  `src/db.rs`. sqlx alone would accept any certificate for `sslmode=require`.
+* **Do not return error text you did not write.** A `5xx` is replaced by a fixed string in
+  production, but an upload's `failed` list and the backfill's `502` are written by hand for
+  the same reason. See the error section in
   [`../../../wiki/information/architecture.md`](../../../wiki/information/architecture.md).
-* **Login rate limiting counts failures, not attempts.** `skipSuccessfulRequests` is on for
-  the sign-in limiter, so a correct password spends no budget. Turning it off locks out
-  anyone who signs in more than ten times correctly in a quarter hour, which includes every
-  user of a shared machine.
-* **`requireAuth` is not just a signature check.** It queries `users` on every
-  authenticated request, for two reasons: a token for a deleted user must stop working, and
-  the `ver` claim must still match `token_version` or logout does not revoke. A route that
-  needs a user without the database — none today — would need a different guard, not a
-  shortcut around this one.
-* **Sign-in timing is a security property.** `comparePassword` in `authController` runs
-  exactly one bcrypt comparison whether or not the account exists, against a decoy hash in
-  the absent case. An early `return` before the compare is a working enumeration oracle
-  even though the message is generic, and the two `401`s are byte-identical so a
-  byte-comparison test will not catch it. Time the two paths if you touch that function.
-* **The AES key is derived per row, and `encrypt`/`decrypt` are async.** `src/utils/crypto.ts`
-  generates a salt per encryption and scrypts it together with `ENCRYPTION_KEY`. Two things
-  follow. Never switch to `scryptSync`: it holds the event loop for the whole ~100 ms
-  derivation, and every search, upload and backfill reads a key. And never call
-  `deriveKey` with a fresh salt from `encrypt` — `encrypt` derives outside the cache on
-  purpose, because a salt that has just been invented can never be a hit and routing it
-  through the cache would evict entries that can.
-* **A stored row with no `key_kdf` is legacy, not corrupt.** The two columns added to
-  `db/init.sql` are nullable on purpose, and a row carrying neither is one written before
-  the scrypt change — it opens through the old derivation. `getDecryptedOpenRouterKey`
-  rewrites such a row under scrypt on first read. That rewrite is a maintenance write on a
-  read path and is best effort by design: the plaintext has already been recovered, so
-  failing the caller's request over it is worse than retrying on the next read. Do not make
-  it throw, and do not add a separate backfill script.
-* **`db/init.sql` must keep those two columns nullable.** Every statement in that file runs
-  on every boot, so `ADD COLUMN IF NOT EXISTS key_salt TEXT NOT NULL` would fail the boot
-  of any database that already holds rows — the exact failure the idempotence rule exists
-  to prevent.
-* **The single SHA-256 in `src/utils/apiToken.ts` is correct and must stay.** It hashes 32
-  bytes of `crypto.randomBytes`, so there is no low-entropy secret to stretch and a KDF
-  would only cost latency. A KDF earns its cost on a value a human chose, which is exactly
-  what `ENCRYPTION_KEY` is.
-* **Error text crosses a trust boundary in three places.** The central handler already
-  blanks `5xx` in production, but `/health`, the upload `422` and the backfill `502` sit on
-  the `4xx` side while carrying text from postgres, the PDF parser or OpenRouter. Each has
-  its own reduction — see the error paths section in
-  [`../../../wiki/information/architecture.md`](../../../wiki/information/architecture.md).
-  Do not forward `err.message` from a controller without checking where it came from.
-* **Two guards run at require time in `src/config/env.ts`**, before the process can listen:
-  the published-secrets guard and the CORS wildcard guard. Both throw, both only in
-  production. A test that boots the app in-process can only ever exercise one of them, so
-  the boot behaviour is verified in child processes — see
-  [`t7-boot.js`](t7-boot.js).
+* **`tests/support/mod.rs` holds values the Express server produced:** a session, a password
+  hash and a stored key. They prove that existing accounts survive. Do not regenerate them
+  with this code.
 
 ## Where things get documented
 

@@ -1,37 +1,35 @@
 # Architecture
 
-The source is strict TypeScript under `src/`, compiled by `tsc` to CommonJS in `dist/`,
-which is what runs in production. Shared types live in `src/types/`: `http.ts` for the
-request context and error shapes, `express.d.ts` for the properties the middleware
-attaches to `req`.
+The source is Rust under `src/`, built on axum with sqlx for the database. It compiles to
+one file, `mcp-rag-server`, which holds the schema as well and is all that production runs.
 
 ## Request flow
 
 ```
-src/index.ts          boot: listen, health check, apply schema, graceful shutdown
-  src/app.ts          CORS, JSON body limit, /health, mount /api, 404, error handler
-    src/routes/       path to controller wiring, one file per feature
-      src/middleware/   auth (JWT), apiToken (per project), documentAccess
-      src/controllers/  validation, authorization, SQL
-        src/utils/      shared logic: embeddings, ingestion, crypto, jwt, audit, roles
-          src/config/db.ts   the pg pool
+src/main.rs           boot: read the environment, listen, check the database, apply the schema
+  src/serve.rs        the accept loop, connection time limits, graceful shutdown
+  src/app.rs          shared state, /health, CORS, security headers, body limit, error logging
+    src/routes/       paths and their handlers: validation, authorization, SQL
+      src/http/       what a handler receives: sessions, project tokens, body fields, rate limits
+      src/services/   logic more than one handler needs: access, embeddings, ingestion, crypto
+        src/db.rs     the connection pool and the schema
 ```
 
-`src/config/env.ts` reads every environment variable once, each with a fallback, so the
-process boots without a `.env` file. `src/config/migrate.ts` applies `db/init.sql` on boot.
+`src/config.rs` reads every environment variable once, each with a fallback, so a debug
+build starts without a `.env` file.
 
 ## Layers
 
-**Routes** wire paths to controllers and own route level middleware such as multer for
-multipart uploads. They hold no SQL.
+**Routes** are one file per feature, wired together in `src/routes/mod.rs`. A handler
+validates input, authorizes the caller, runs SQL and returns `Result<_, ApiError>`. An
+`ApiError` is a status and a message; `?` turns a database error into a 500.
 
-**Controllers** validate input, authorize the caller, run SQL and return a response. Each
-one is a plain async function with an `(req, res, next)` signature and a `try/catch` that
-forwards unexpected errors to the central handler in `src/app.ts`.
+**HTTP** holds the extractors and middleware. A handler that takes a `SessionUser` or a
+`ProjectToken` argument cannot run without one, so forgetting the check does not compile
+into an open route: the handler would have no user to act for.
 
-**Utils** hold anything two controllers need. `src/utils/fileIngest.ts` is the worked
-example: the web upload path and the MCP upload path both call `ingestFile`, so the two
-behave identically rather than drifting.
+**Services** hold anything two handlers need. `src/services/files.rs` is the worked
+example: the web upload and the MCP upload both call `ingest`, so the two behave the same.
 
 ## What one request can cost
 
@@ -41,25 +39,32 @@ bounds is unbounded by default. They are deliberately separate limits rather tha
 
 | Bound | Value | Why |
 |---|---|---|
-| JSON body | 100 KB | The MCP file endpoint is the only route that needs more, and it has its own 20 MB parser mounted ahead of this one. |
+| JSON body | 100 KB | The MCP file endpoint is the only route that needs more, and it has its own 20 MB limit. |
 | Files per upload | 20 × 10 MB | What one request may buffer in memory. |
-| Text fields per upload | 10 | A multipart body with a thousand small fields trips neither `fileSize` nor `files`. |
-| Parts per upload | 30 | Fields and files together. |
+| Text fields per upload | 10 | A multipart body with a thousand small fields trips neither of the limits above. |
 | Bytes per text field | 64 KB | One field can otherwise carry as much as a small file. |
-| Header pairs per part | 2000 | Parser-level, before anything is interpreted. |
 | Chunks per file | 2000 | Each chunk is one sequential OpenRouter call. This is the bound that turns an 11,000-call upload into a `413`. |
-| OpenRouter call | 30 s | `fetch` waits forever without a signal. |
-| PDF parse | 15 s | Parsing is CPU work on an attacker-supplied buffer. |
+| OpenRouter call | 30 s | A request waits forever without a limit. |
+| Request headers | 75 s | Also how long an unused connection stays open. |
+| Pause while sending a body | 30 s | A client that stops sending would otherwise hold a connection for good. |
+| Password and key derivations | 4 at once | Each key derivation holds 32 MiB, so a burst could use gigabytes. The rest wait. |
+| PDF parse | 2 at once, 15 s each | Parsing is CPU work on a file someone else made. It runs in a process of its own with at most 768 MB, so a file that crashes or hangs the parser fails alone. |
 
 A file that trips the size limit is `413`, not `400`: the request was well-formed and
 simply too big, and the two are different signals to a client.
 
-**Authorization runs before the upload is read.** `multer` can only buffer once the
-request stream has been consumed, so `requireDocumentWrite` is mounted ahead of it on
-`POST /api/documents/:id/files`. Without that ordering a caller with no access to a
-project has already made the process allocate the whole upload by the time it is
-refused. `src/middleware/documentAccess.ts` does the check and hands the result to the
-controller, so the query runs once.
+**Authorization runs before the upload is read.** The upload handler checks access from the
+path and the session, and only then opens the multipart body. In the other order, a caller
+with no access to a project would already have made the process hold the whole upload by the
+time it was refused.
+
+**A request runs to its end even if the client leaves.** Embeddings are paid for when they are
+asked for, so `finish` in `src/app.rs` keeps a handler running after its connection closes.
+
+**A refusal still waits for the upload to end.** Answering and closing the connection while
+the client is sending makes a browser report a network error instead of the refusal, so
+`src/http/drain.rs` receives and discards what is left of the body first. It keeps none of
+it.
 
 ## Rate limits
 
@@ -78,18 +83,19 @@ Keying sign-in on the account as well as the address stops both obvious attacks 
 address grinding through a list of accounts spends a separate budget per account, and one
 account under attack from many addresses spends one budget per address.
 
-The auth and MCP routers are mounted **ahead** of the general limiter in
-`src/routes/index.ts`, because a `use` that matches ends the walk down that router. That
-ordering is what lets the tighter and the larger budgets apply to their own surfaces instead
-of both being clamped to 60.
+Each group of routes in `src/routes/mod.rs` names the budget it spends from, and a route is
+in one group only. Sign-in spends its own inside the handler, because the account is in the
+body and a success is refunded.
 
-Every one of these rests on `TRUST_PROXY` being right, since it decides whether `req.ip` is
-the client or the proxy. See [env.md](../environments/env.md).
+The counts are held in the process. More than one instance would each allow the full budget.
+
+Every one of these rests on `TRUST_PROXY` being right, since it decides whether the
+address counted is the client's or the proxy's. See [env.md](../environments/env.md).
 
 ## What the error paths say
 
 An error response is the one place a server talks about itself unprompted, so what it is
-allowed to say is a deliberate decision rather than whatever `err.message` happened to be.
+allowed to say is a deliberate decision rather than whatever the error happened to say.
 
 | Class | Response | Example |
 |---|---|---|
@@ -98,7 +104,7 @@ allowed to say is a deliberate decision rather than whatever `err.message` happe
 | `5xx` in development | The real message | — |
 
 The 4xx branch is safe because the text was authored here, for this caller. The 5xx branch
-is not: a `5xx` message came from node-postgres, an upstream API or a library, and those
+is not: a `5xx` message came from the database, an upstream API or a library, and those
 routinely name tables, columns, constraint names, hostnames and failed credentials.
 `duplicate key value violates unique constraint "uq_api_tokens_user_project"` is a free
 map of this schema. It goes to the log, where it is useful to whoever is on call.
@@ -110,15 +116,15 @@ text from elsewhere:
   "mcp_user"`, which confirms the default credentials published in this repository are live
   and names the internal address. The endpoint is unauthenticated and the most-read one in
   the deployment, so it answers `{"status":"degraded"}` and nothing else.
-* **The upload path.** `ingestFile` fails either in this application's own validation or
-  inside the PDF parser or OpenRouter. `describeIngestFailure` in `fileController` maps the
+* **The upload path.** `ingest` fails either in this application's own validation or
+  inside the PDF parser or OpenRouter. `explain` in `src/routes/files.rs` maps the
   status to wording written here; the real message is logged. The `error` field keeps its
   name, because the web app reads it.
 * **Backfill.** The same reasoning, and the upstream's own message is logged rather than
   returned.
 
 **Enumeration is a latency problem as much as a message problem.** The sign-in handler used
-to return before `bcrypt.compare` for an account that did not exist, and after it for one
+to return before the bcrypt comparison for an account that did not exist, and after it for one
 that did. The two `401`s were byte-identical and differed by roughly a hundredfold in
 latency, which made the generic message a reliable oracle. Both paths now do exactly one
 bcrypt comparison against the same cost factor — against a decoy hash when there is no real
@@ -129,19 +135,18 @@ back and by the rate limits above.
 
 Two independent paths, never mixed.
 
-Security headers come from `helmet` at the top of the stack, and `X-Powered-By` is
-disabled. CORS is a named allow list rather than a wildcard; see
+Security headers are set on every response in `src/app.rs`. CORS is a named allow list rather than a wildcard; see
 [env.md](../environments/env.md).
 
-| Path | Middleware | Populates | Guards |
+| Path | Extractor | Carries | Guards |
 |---|---|---|---|
-| Human | `src/middleware/auth.ts` | `req.user` | `/api/documents`, `/api/me`, `/api/tokens`, `/api/profile`, `/api/analysis` |
-| Assistant | `src/middleware/apiToken.ts` | `req.apiToken` | `/api/mcp` |
+| Human | `SessionUser` | the user id | `/api/documents`, `/api/me`, `/api/tokens`, `/api/profile`, `/api/analysis` |
+| Assistant | `ProjectToken` | the user, the project and the token | `/api/mcp` |
 
-A valid signature is necessary but not sufficient. `requireAuth` checks three things,
+A valid signature is necessary but not sufficient. `SessionUser` checks three things,
 because a signed token is only evidence that this server issued it at some point:
 
-1. **It verifies** with `algorithms: ['HS256']` and the expected issuer and audience. Left
+1. **It verifies** as `HS256` with the expected issuer and audience. Left
    unpinned, a token chooses its own algorithm.
 2. **The user still exists.** A token for a deleted account used to keep working until it
    expired, because nothing ever asked.
@@ -153,12 +158,12 @@ because a signed token is only evidence that this server issued it at some point
 The cost is one indexed primary-key lookup per authenticated request. That is what buys a
 session that can actually end.
 
-An MCP controller resolves the acting user and the target project from `req.apiToken`
+An MCP handler resolves the acting user and the target project from `ProjectToken`
 only. Nothing under `/api/mcp` accepts a project id, a user id, or a role as an argument,
 because that surface is driven by a language model and an argument is something a prompt
 injection can set.
 
-A project token is a grant, not a standing credential. `requireApiToken` re-checks on every
+A project token is a grant, not a standing credential. `ProjectToken` re-checks on every
 request that its user still owns or is still a member of the project it names, so removing
 someone from a project stops their token on the next request without a separate revoke. It
 also carries an expiry, set when the token is issued or rotated. A token therefore cannot
@@ -168,25 +173,25 @@ working on its own within a bounded time.
 ## Roles
 
 `document_members.role` is one of `viewer`, `editor` or `admin`, ranked in that order.
-`src/utils/roles.ts` is the only place that ranking is written down, and both questions
+`src/services/roles.rs` is the only place that ranking is written down, and both questions
 the application asks go through it:
 
 | Question | Answer |
 |---|---|
-| `canWrite(isOwner, role)` | The owner, or `editor` and above. |
-| `canAdminister(isOwner, role)` | The owner, or `admin` only. |
+| `can_write(is_owner, role)` | The owner, or `editor` and above. |
+| `can_administer(is_owner, role)` | The owner, or `admin` only. |
 
 Administration is deliberately stricter than writing. An `editor` can change a project and
 its knowledge base but cannot grant roles, because an editor who could hand out roles could
 promote themselves, which would make the write grant an escalation path rather than a
 capability.
 
-**Membership is managed by the owner and by admins, on both paths.** `canAdminister` is the
+**Membership is managed by the owner and by admins, on both paths.** `can_administer` is the
 only test either surface uses, so `POST /api/documents/:id/members`,
 `DELETE /api/documents/:id/members/:userId` and `POST /api/mcp/project/members` answer the
 same question the same way, and the `canManage` flag the web app reads is the same
-`canAdminister` result rather than a second opinion about ownership. The web path used to
-be owner-only, which contradicted the role model in `src/utils/roles.ts` — where `admin` is
+`can_administer` result rather than a second opinion about ownership. The web path used to
+be owner-only, which contradicted the role model in `src/services/roles.rs` — where `admin` is
 documented as "everything an editor can do, plus member management" — and disagreed with
 the MCP path, where an admin already could. An admin who worked through an assistant but
 not through the browser was a difference in the interface, not in the authority.
@@ -268,7 +273,7 @@ Because a chunk is only searchable when it has a vector for the project's *curre
 a chunk count on its own is misleading: an uncovered knowledge base and an empty one look
 identical from a search result. Every endpoint that reports on a project therefore reports
 coverage as well, meaning the total chunks, how many are embedded with the selected model,
-and how many are still pending. `src/utils/embeddingCoverage.ts` owns those two queries.
+and how many are still pending. `src/services/coverage.rs` owns those two queries.
 
 Backfilling is explicit rather than automatic. Changing the model is instant and spends
 nothing, and the separate backfill call is what spends the caller's OpenRouter credits, in
@@ -279,12 +284,12 @@ repeating it is safe and is how a large project is covered.
 
 There is no migration tool. `db/init.sql` is written so that every statement is safe to
 re-run, using `IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS` and guarded `DO` blocks, and
-`src/config/migrate.ts` executes the whole file on every boot unless `AUTO_MIGRATE=false`.
+`apply_schema` in `src/db.rs` executes the whole file on every boot unless `AUTO_MIGRATE=false`.
 That keeps managed databases such as Render Postgres, which offer no init container hook,
 in sync without a manual step.
 
-The whole script goes through node-postgres in one `pool.query(sql)` call, which uses the
-simple query protocol and therefore executes every statement, including the dollar quoted
+The file is compiled into the program, so changing it takes a rebuild. The whole script goes
+to the database in one call over the simple query protocol, which executes every statement, including the dollar quoted
 `DO` blocks, in a single round trip. It also means the script may contain no bind
 parameters.
 
@@ -293,7 +298,7 @@ parameters.
 A stored model name follows the shared `{platform}/{model}` convention and is lower-cased
 before it is written, so `OpenAI/Text-Embedding-3-Small` and
 `openai/text-embedding-3-small` cannot both exist as rows for one chunk.
-`normalizeModelName` in `src/utils/embeddings.ts` is the single place that decides the
+`normalize_model` in `src/services/embeddings.rs` is the single place that decides the
 canonical spelling, and every write goes through it.
 
 The convention is enforced where a person *chooses* a model, so nothing new enters the
@@ -319,20 +324,20 @@ follows.
 Those parameters are not configurable, deliberately: a KDF whose cost can be lowered by
 an environment variable is one mis-set variable away from not being a KDF, and the failure
 is silent. Derived keys are cached per process, because the derivation is deterministic
-and the value is resolved once at require time, so a cache cannot go stale inside a
+and the value is read once at start, so a cache cannot go stale inside a
 process lifetime — rotating `ENCRYPTION_KEY` is a restart by definition.
 
 Rows written before this change carry no salt and no derivation name, and still open
 through the single unsalted SHA-256 pass they were written with. The first time one is
 read it is rewritten under scrypt, so no user is asked to re-enter their key and no
 ciphertext stays on the fast derivation indefinitely. That rewrite is best effort and
-never fails the caller's request; see `getDecryptedOpenRouterKey` in `src/utils/userKeys.ts`.
+never fails the caller's request; see `require` in `src/services/user_keys.rs`.
 
 Rotating `ENCRYPTION_KEY` still makes every stored key undecryptable, so it is set once
 per environment and left alone.
 
-Note the contrast with `src/utils/apiToken.ts`, which hashes project tokens with a single
-SHA-256 and is correct: those are 32 bytes of `crypto.randomBytes`, so there is no
+Note the contrast with `src/services/api_tokens.rs`, which hashes project tokens with a single
+SHA-256 and is correct: those are 32 random bytes, so there is no
 low-entropy secret to stretch. A KDF only earns its cost on a value a human chose.
 
 Passwords are hashed with bcrypt and never decrypted. Project tokens are stored as hashes;

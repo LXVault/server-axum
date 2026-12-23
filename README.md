@@ -1,8 +1,9 @@
 # mcp-rag-server
 
-Express.js backend for the MCP Server with Knowledge Base (RAG) feature. It stores
-projects and their knowledge, embeds text into vectors with pgvector, answers semantic
-search, and records who did what through which token.
+The backend for the MCP Server with Knowledge Base (RAG) feature, written in Rust on
+[axum](https://github.com/tokio-rs/axum). It stores projects and their knowledge, embeds
+text into vectors with pgvector, answers semantic search, and records who did what through
+which token.
 
 Two clients share the same `/api` surface: the React web app in
 [`LXVault/client-reactjs`](https://github.com/LXVault/client-reactjs), authenticated with a
@@ -23,18 +24,16 @@ with a per project token so an assistant's actions stay attributable to a person
 ## Quick start
 
 ```
-npm install
-npm run dev            # tsx watch, straight from the TypeScript source
+cargo run
 curl localhost:4000/health
 ```
 
-The source is TypeScript under `src/`. `npm run build` compiles it to `dist/`,
-`npm start` runs the compiled server, and `npm test` builds, type-checks and runs the
-tests.
+You need [Rust](https://rustup.rs) 1.97 or newer. `cargo test` runs the tests, and
+`cargo build --release` makes the one file that production runs.
 
 You need a PostgreSQL database with the `pgvector` extension available. Point
 `DATABASE_URL` at it; the schema creates itself on first boot. Every variable has a
-development fallback, so the server runs without a `.env` file.
+development fallback, so `cargo run` works without a `.env` file.
 
 ## Documentation
 

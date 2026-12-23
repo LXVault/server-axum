@@ -1,0 +1,44 @@
+[package]
+name = "mcp-rag-server"
+version = "3.0.1"
+edition = "2024"
+rust-version = "1.97"
+description = "axum backend for the MCP Server with Knowledge Base (RAG) feature"
+license = "MIT"
+repository = "https://github.com/LXVault/server-axum"
+publish = false
+
+[dependencies]
+aes-gcm = "0.11"
+axum = { version = "0.8", features = ["multipart"] }
+base64 = "0.23"
+bcrypt = "0.19"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dotenvy = "0.15"
+http-body = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server-graceful", "tokio"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+scrypt = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_urlencoded = "0.7"
+sha2 = "0.11"
+pdf-extract = "0.12"
+lopdf = { version = "0.48", default-features = false }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "derive", "uuid", "chrono", "json"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "process", "time", "io-util", "io-std"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7", features = ["cors", "normalize-path", "timeout"] }
+uuid = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rlimit = "0.12"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["multipart"] }
+
+[profile.release]
+strip = true

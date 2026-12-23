@@ -2,7 +2,9 @@
 
 ## Requirements
 
-* Node.js 20 or newer. The container image is built on `node:22-slim`.
+* Rust 1.97 or newer, from [rustup.rs](https://rustup.rs), and a C compiler, which some
+  dependencies need (`build-essential` on Debian, the Xcode command line tools on macOS,
+  the Visual Studio C++ build tools on Windows).
 * PostgreSQL 14 or newer with the `pgvector` extension available. The schema runs
   `CREATE EXTENSION IF NOT EXISTS vector` on boot, so the extension must be installed on
   the server even though the database does not need it enabled beforehand.
@@ -10,20 +12,20 @@
 ## Steps
 
 ```
-npm install
 cp .env.example .env      # optional, every value has a fallback
-npm run dev               # tsx watch: runs src/index.ts, reloads on change
+cargo run
 ```
 
-The source is TypeScript and `npm run dev` runs it directly through `tsx`, with no build
-step. For the compiled server, the way production runs it:
+The first build compiles every dependency and takes a few minutes. Later ones take seconds.
+For the server the way production runs it:
 
 ```
-npm run build             # tsc: src/ -> dist/
-npm start                 # node dist/index.js
+cargo build --release
+./target/release/mcp-rag-server
 ```
 
-`npm run typecheck` checks `src/` and `test/` without emitting anything.
+A release build treats an unset `NODE_ENV` as `production`, so it refuses to start without
+real secrets. Set `NODE_ENV=development` to try one locally.
 
 The server listens on `PORT`, default `4000`. Every variable and its fallback:
 [env.md](env.md).
@@ -48,8 +50,8 @@ On boot the log shows three lines worth reading:
 [migrate] schema applied (db/init.sql)
 ```
 
-A missing `[migrate]` line means either `AUTO_MIGRATE=false` or the schema failed to
-apply, and the error is logged immediately after.
+With `AUTO_MIGRATE=false` the last line says it was skipped. If the schema could not be
+applied, it says why.
 
 ## Database
 
@@ -84,27 +86,20 @@ explanation rather than failing silently.
 ## Testing
 
 ```
-npm test
+cargo test
+cargo clippy --all-targets
+cargo fmt --check
 ```
 
-That builds `dist/`, type-checks `src/` and `test/`, and runs every `test/*.test.ts` on
-Node's built-in `node:test` runner through `tsx`. There is no linter.
-
-* `test/units.test.ts` covers the pure helpers: roles, model-name normalization,
-  chunking, token hashing, JWT signing and the scrypt round trip.
-* `test/harnesses.test.ts` runs the four verification harnesses below against the
-  compiled `dist/`, and fails if any of them reports a failed check.
-
-The harnesses can also be run on their own, after `npm run build`:
+`cargo test` runs the unit tests, which sit next to the code they test, and the two
+end-to-end tests that need no database. The rest of `tests/api.rs` starts the real program
+against a real PostgreSQL with pgvector and calls it over HTTP. Point it at a server where
+the role may create databases:
 
 ```
-node .agents/wiki/context/t7-harness.js   # over real HTTP, real middleware
-node .agents/wiki/context/t7-boot.js      # boot guards, one child process per case
-node .agents/wiki/context/t8-kdf.js       # key derivation, and the route that stores one
-node .agents/wiki/context/t8-boot.js      # the derivation across a process boundary
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres \
+  cargo test -- --include-ignored
 ```
 
-All four stub the database and nothing else — the application under test is the real one,
-compiled. They stub the pool through `require.cache`, which is why the build emits
-CommonJS. No test talks to a real PostgreSQL, so a schema change is still verified by
-booting against a pgvector database and exercising the route.
+Each of those tests creates a database of its own and drops it at the end. OpenRouter is
+replaced by a stand-in inside the test, so nothing is spent and no key is needed.

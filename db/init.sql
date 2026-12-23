@@ -216,8 +216,8 @@ CREATE TABLE IF NOT EXISTS user_openrouter_keys (
 --
 -- Both columns are nullable and a row with neither is a row written before this
 -- existed, which was encrypted under a single unsalted SHA-256 pass. Those rows
--- still open — src/utils/crypto.js reads them through that derivation — and
--- src/utils/userKeys.js rewrites one under scrypt the first time it is read, so
+-- still open — src/services/crypto.rs reads them through that derivation — and
+-- src/services/user_keys.rs rewrites one under scrypt the first time it is read, so
 -- nothing has to be backfilled and no user is asked to re-enter their key.
 ALTER TABLE user_openrouter_keys ADD COLUMN IF NOT EXISTS key_salt TEXT;
 ALTER TABLE user_openrouter_keys ADD COLUMN IF NOT EXISTS key_kdf VARCHAR(16);

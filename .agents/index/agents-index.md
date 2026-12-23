@@ -12,7 +12,7 @@ description: Index of this repository's local instruction folders under .agents/
 
 | File | Purpose |
 |---|---|
-| [`../rules/repository.md`](../rules/repository.md) | Rules specific to this backend: schema placement, route and controller layout, embedding and model identifier handling, what must not be introduced. |
+| [`../rules/repository.md`](../rules/repository.md) | Rules specific to this backend: schema placement, layers, embedding and model identifier handling, what must not be introduced. |
 
 ## skills
 
