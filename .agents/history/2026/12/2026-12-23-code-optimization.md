@@ -34,7 +34,7 @@ The owner asked for the audit on 2026-12-23. Part of a coordinated change with
 | 1 | One home for shared logic | Access query, id check, member writes, missing-key message, transactions, environment | `refactor/project-access` | #21 |
 | 2 | Batched inserts | Chunks and vectors written in batches | `perf/embedding-insert` | #22 |
 | 3 | Split the MCP controller | Token guards, project and knowledge handlers in their own files | `refactor/mcp-controller` | #23 |
-| 4 | Release 3.0.1 | Version, changelog, closing entry | `release/3.0.1` | |
+| 4 | Release 3.0.1 | Version, changelog, closing entry | `release/3.0.1` | #24 |
 
 The owner approved merging and version `3.0.1` on 2026-12-23.
 
