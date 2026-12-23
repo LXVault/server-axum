@@ -75,6 +75,10 @@ since the build and start commands change, and is not approved yet.
   program against a real PostgreSQL.
 * The wiki, the repository rules and the repository map describe the Rust code. No rule
   changed in meaning.
+* Encryption was checked for post-quantum safety, at the owner's request. Both outgoing
+  connections already offer X25519MLKEM768 first; two tests now hold that. Stored data and
+  signatures use nothing a quantum computer breaks, so they did not change. The reasons are
+  in `wiki/information/architecture.md`, under Secrets.
 
 ## Verification
 
@@ -82,7 +86,7 @@ since the build and start commands change, and is not approved yet.
   with pgvector 0.6.0 and a stand-in for OpenRouter, as owner, admin, editor, viewer,
   non-member and through project tokens. Answers and stored rows match, apart from the list
   above.
-* `cargo test -- --include-ignored`: 35 unit and 11 end-to-end tests pass. One of them signs
+* `cargo test -- --include-ignored`: 35 unit and 13 end-to-end tests pass. One of them signs
   in with a session, a password hash and a stored key that the Node code wrote.
 * The web app of `client-reactjs` was driven in a browser against both servers. 16 page
   states have the same HTML. All eight tools of `mcp` work against this one.

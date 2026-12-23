@@ -336,6 +336,26 @@ never fails the caller's request; see `require` in `src/services/user_keys.rs`.
 Rotating `ENCRYPTION_KEY` still makes every stored key undecryptable, so it is set once
 per environment and left alone.
 
+### Quantum computers
+
+A large quantum computer would break RSA and elliptic curves. It would not break AES-256,
+HMAC-SHA-256, SHA-256, scrypt or bcrypt, which is everything this server uses to store or sign
+something. Those stay as they are: a post-quantum key pair in front of the AES key would put
+both of its halves on this server and protect nothing.
+
+Connections are the part at risk, because traffic recorded today can be opened later. To
+OpenRouter and to PostgreSQL the server offers X25519MLKEM768 first, a key exchange that
+stays secret unless both the classic half and the post-quantum half are broken. It is
+preferred and not required, because a peer without it could not be reached at all. It comes
+from the defaults of `rustls`, and two tests in `tests/api.rs` fail if that ever stops.
+
+Not decided here: TLS from browsers and from the MCP server, which the host ends before it
+reaches this program, whether a peer accepts the offer, and certificates, whose signatures are
+still classic. A forged signature needs a quantum computer at the time of the connection, so
+it is no risk to recorded traffic.
+
+### Tokens and passwords
+
 Note the contrast with `src/services/api_tokens.rs`, which hashes project tokens with a single
 SHA-256 and is correct: those are 32 random bytes, so there is no
 low-entropy secret to stretch. A KDF only earns its cost on a value a human chose.

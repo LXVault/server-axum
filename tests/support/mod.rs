@@ -1,6 +1,7 @@
 //! Starts the server, its database and a stand-in for OpenRouter.
 
 use std::{
+    net::SocketAddr,
     process::Stdio,
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
@@ -11,8 +12,10 @@ use reqwest::{Client, Method, RequestBuilder, StatusCode, multipart};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, Executor, PgConnection};
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     process::{Child, Command},
+    task::JoinHandle,
 };
 
 const PASSWORD: &str = "secret123";
@@ -73,7 +76,11 @@ impl Server {
     }
 
     pub async fn without_database() -> Self {
-        Self::spawn(&[("DATABASE_URL", "postgresql://nobody@localhost:1/none")]).await
+        Self::with_database_at("postgresql://nobody@localhost:1/none").await
+    }
+
+    pub async fn with_database_at(url: &str) -> Self {
+        Self::spawn(&[("DATABASE_URL", url)]).await
     }
 
     async fn spawn(variables: &[(&str, &str)]) -> Self {
@@ -233,6 +240,32 @@ async fn fake_openrouter() -> String {
     let router = Router::new().route("/embeddings", post(embed));
     tokio::spawn(async move { axum::serve(listener, router).await });
     origin
+}
+
+/// Accept one connection, keep the first thing its TLS client says, and hang up. A PostgreSQL
+/// client asks whether it may use TLS first.
+pub async fn record_tls_hello(postgres: bool) -> (SocketAddr, JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let hello = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        if postgres {
+            stream.read_exact(&mut [0; 8]).await.unwrap();
+            stream.write_all(b"S").await.unwrap();
+        }
+        let mut header = [0; 5];
+        stream.read_exact(&mut header).await.unwrap();
+        let mut hello = vec![0; usize::from(u16::from_be_bytes([header[3], header[4]]))];
+        stream.read_exact(&mut hello).await.unwrap();
+        hello
+    });
+    (address, hello)
+}
+
+/// Whether the message carries a key for X25519MLKEM768: its number, 0x11EC, then the length
+/// of that key, 1216. A client sends a key only for the exchange it prefers.
+pub fn offers_ml_kem(hello: &[u8]) -> bool {
+    hello.windows(4).any(|bytes| bytes == [0x11, 0xEC, 0x04, 0xC0])
 }
 
 struct Database {

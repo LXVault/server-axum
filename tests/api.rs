@@ -333,3 +333,28 @@ async fn health_says_only_that_the_database_is_away() {
     assert_eq!(response.json::<Value>().await.unwrap(), json!({ "status": "degraded" }));
     assert_eq!(server.call(Method::GET, "/ping", "", json!({})).await.1, json!({ "pong": true }));
 }
+
+/// Traffic recorded today must stay secret from a quantum computer later. That rests on the
+/// key exchange, so both connections the server opens must offer the post-quantum one first.
+#[tokio::test]
+async fn connections_offer_post_quantum_key_exchange() {
+    let (address, hello) = support::record_tls_hello(true).await;
+    let _server = Server::with_database_at(&format!("postgresql://u@{address}/d?sslmode=require")).await;
+    assert!(support::offers_ml_kem(&hello.await.unwrap()), "the database connection");
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn embedding_calls_offer_post_quantum_key_exchange() {
+    let (address, hello) = support::record_tls_hello(false).await;
+    let openrouter = format!("https://{address}");
+    let server = Server::start_with(&[("OPENROUTER_BASE_URL", &openrouter)]).await;
+    let owner = server.user("owner").await;
+    let project = server.project(&owner, "Atlas").await;
+    let token = server.project_token(&owner, &project).await;
+    let key = json!({ "apiKey": "sk-or-test-1234" });
+    server.call(Method::PUT, "/me/openrouter-key", &owner, key).await;
+    let note = json!({ "content": "Otters." });
+    assert_eq!(server.call(Method::POST, "/mcp/knowledge", &token, note).await.0, 502);
+    assert!(support::offers_ml_kem(&hello.await.unwrap()), "the connection to OpenRouter");
+}
