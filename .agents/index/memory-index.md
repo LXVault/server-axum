@@ -11,11 +11,8 @@ description: Index of .agents/memory/. Read every session, and load only the row
 This index is the standing exception to the routing protocol: it is read every session,
 because continuity depends on it. Load only the rows whose scope matches the request.
 
-## state
-
-| File | Purpose |
-|---|---|
-| [`../memory/state/repository-state.md`](../memory/state/repository-state.md) | Current known state of the repository: what exists, what does not, and the next obvious step. |
+The current state is in [[project-status]], and records from 2026-12-23 on are in
+[[history-index]].
 
 ## tasks
 

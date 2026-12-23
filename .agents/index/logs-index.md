@@ -12,6 +12,7 @@ description: Release history of this backend, newest version first, with the fil
 
 | Version | Summary | Files |
 |---|---|---|
+| [`3.0.1`](../../wiki/logs/3/0/1/CHANGELOG.md) | Uploads and backfills write to the database in batches, and shared access logic has one home. | `CHANGELOG.md` |
 | [`3.0.0`](../../wiki/logs/3/0/0/CHANGELOG.md) | Strict TypeScript compiled to `dist/`, latest dependencies, a clean audit and an `npm test` suite. The API is unchanged; the build and start commands are not. | `CHANGELOG.md` |
 | [`1.1.0`](../../wiki/logs/1/1/0/CHANGELOG.md) | One embedding per chunk per model, so changing a project's embedding model no longer destroys its knowledge base. | `CHANGELOG.md` |
 | [`1.0.0`](../../wiki/logs/1/0/0/CHANGELOG.md) | The service as it stands, plus the agent instruction, knowledge and memory system. | `CHANGELOG.md` |

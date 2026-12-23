@@ -1,6 +1,6 @@
 {
   "name": "mcp-rag-server",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Express.js backend for the MCP Server with Knowledge Base (RAG) feature",
   "main": "dist/index.js",
   "type": "commonjs",

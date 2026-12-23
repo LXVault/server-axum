@@ -21,13 +21,13 @@ routes under `/api`. Concepts and vocabulary:
 |---|---|
 | `src/index.ts` | Boot. Starts the listener, runs a database health check, applies the schema, wires graceful shutdown. |
 | `src/app.ts` | The Express app: CORS policy, JSON body limit, `/health`, the `/api` mount, the 404 and error handlers. |
-| `src/config/db.ts` | The `pg` pool and `healthCheck`. Anything needing a transaction takes a client from `pool`. |
+| `src/config/db.ts` | The `pg` pool, `healthCheck`, and `withTransaction`, which every multi-statement write goes through. |
 | `src/config/env.ts` | Every environment variable, each with a fallback so the app boots without a `.env` in development. In production the fallback secrets are refused and the process exits. |
 | `src/config/migrate.ts` | Reads `db/init.sql` and applies it on boot unless `AUTO_MIGRATE=false`. |
 | `src/types/` | `http.ts`: shared shapes and `httpError()`. `express.d.ts`: `req.user`, `req.apiToken`, `req.documentAccess`. |
 | `src/routes/` | Path to controller wiring, one file per feature, aggregated by `routes/index.js`. |
-| `src/controllers/` | Validation, authorization and SQL. |
-| `src/utils/` | Logic shared by more than one controller: embeddings, file ingestion, crypto (scrypt + AES-256-GCM for stored secrets), JWT, audit, user keys, API tokens, roles, document access. |
+| `src/controllers/` | Validation, authorization and SQL. The MCP surface is two files: `mcpController.ts` for the project and its members, `mcpKnowledgeController.ts` for search and ingestion. |
+| `src/utils/` | Logic shared by more than one controller: embeddings, file ingestion, crypto (scrypt + AES-256-GCM for stored secrets), JWT, audit, user keys, API tokens, roles, document access, the MCP token guards, members. |
 | `src/middleware/` | `auth.ts` for JWT, `apiToken.ts` for per project tokens, `documentAccess.ts` for project authorization ahead of the upload parser, `rateLimit.ts` for the request budgets. |
 | `db/init.sql` | The one and only schema definition. Idempotent by construction. |
 
@@ -95,7 +95,8 @@ when reporting rather than implying the suite covered it.
   add an index without fixing the dimension first.
 * **A chunk's text and its vector are different rows.** `document_chunks` is content;
   `document_chunk_embeddings` is one vector per `(chunk_id, model_name)`. Writing a chunk
-  means writing both, in one transaction.
+  means writing both, in one transaction, through `insertChunks` in
+  `src/utils/chunkStore.ts`, which batches the rows.
 * **A chunk count is not a searchable count.** Search only sees chunks with a vector for
   the project's current model, so report coverage from
   `src/utils/embeddingCoverage.ts` rather than counting chunks and implying they are all
@@ -107,9 +108,9 @@ when reporting rather than implying the suite covered it.
   memory, so authorizing after it means the caller has already made the process hold the
   whole upload. This is easy to "tidy up" and silently reintroduces a 200 MB allocation by
   an unauthorized caller.
-* **There is one access query, in `src/utils/documentAccess.ts`.** It used to be copied
-  into both document and file controllers. The upload middleware needs it too, so a third
-  copy is the failure mode; add a controller to the existing helper instead.
+* **There is one access query, in `src/utils/documentAccess.ts`.** Every
+  controller and the upload middleware call `loadAccess`, the MCP guards included. A second
+  copy is the failure mode; extend the helper instead.
 * **An upload is bounded by chunk count, not just byte size.** `MAX_FILE_BYTES` caps the
   input but not the work: 10 MB of dense text is roughly 11,000 chunks and one embedding
   call each. `MAX_CHUNKS_PER_FILE` in `fileIngest.ts` is the check that matters, and it
