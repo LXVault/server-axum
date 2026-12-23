@@ -4,6 +4,7 @@ import { isUuid, loadAccess } from '../utils/documentAccess.js';
 // The role list and both authority questions come from roles.js. This file used
 // to carry its own copy of the list and answered "is this the owner" inline,
 // which is the duplication that file exists to remove.
+import { findUserByIdentifier, upsertMember } from '../utils/members.js';
 import { canAdminister, isMemberRole, MEMBER_ROLES } from '../utils/roles.js';
 
 interface DocumentBody {
@@ -14,12 +15,6 @@ interface DocumentBody {
 interface MemberBody {
   identifier?: unknown;
   role?: unknown;
-}
-
-interface UserLookupRow {
-  id: string;
-  username: string;
-  email: string;
 }
 
 /**
@@ -244,12 +239,7 @@ export async function addMember(
       return res.status(403).json({ error: 'Only the project owner or an admin can add members' });
     }
 
-    const target = String(identifier).trim();
-    const userResult = await db.query<UserLookupRow>(
-      `SELECT id, username, email FROM users WHERE username = $1 OR email = $1`,
-      [target]
-    );
-    const user = userResult.rows[0];
+    const user = await findUserByIdentifier(String(identifier).trim());
     if (!user) {
       // The message is fixed and does not echo the identifier back. This
       // endpoint is the one place an authenticated user could otherwise read
@@ -261,16 +251,7 @@ export async function addMember(
       return res.status(409).json({ error: 'That user already owns this document' });
     }
 
-    const { rows } = await db.query(
-      `INSERT INTO document_members (document_id, user_id, role)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (document_id, user_id)
-       DO UPDATE SET role = EXCLUDED.role
-       RETURNING user_id, role, added_at`,
-      [id, user.id, role]
-    );
-
-    const member = { ...rows[0], username: user.username, email: user.email };
+    const member = await upsertMember(id, user, role);
     return res.status(201).json({ member });
   } catch (err) {
     return next(err);

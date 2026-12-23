@@ -56,6 +56,14 @@ async function upgradeToScrypt(userId: string, apiKey: string): Promise<void> {
   }
 }
 
+/** The 412 message for a user with no stored key, ending in what needed it. */
+export function missingKeyMessage(before: string): string {
+  return (
+    'No OpenRouter API key configured for your account. Add your own key in the ' +
+    `web app (Profile → OpenRouter API key) before ${before}.`
+  );
+}
+
 /**
  * Fetch and decrypt a user's stored OpenRouter API key.
  * @returns plaintext key, or null if the user has none.

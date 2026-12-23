@@ -1,15 +1,19 @@
 ---
-name: memory-state-repository-state
-description: Current known state of the mcp-rag-server backend after the instruction system setup. Overwritten in place, always current.
+name: Project Status
+description: What is true of this repository right now - capabilities, stack, health and the last change.
+tags: [agents/state]
+updated: 2026-12-23
 ---
 
-# Repository State
+# Project Status
+
+The current state only. What is unfinished is in [[open-work]], what is broken in [[known-issues]].
 
 ## What exists
 
 A working Express.js backend in strict TypeScript. `src/` compiles with `tsc` to CommonJS
 in `dist/`, which is what `npm start` and the Docker image run; `npm run dev` runs the
-source through `tsx watch`. Checked against the repository on 2026-11-12.
+source through `tsx watch`. Checked against the repository on 2026-12-23.
 
 * Auth: register, login, JWT sessions, bcrypt password hashes.
 * Projects: the `documents` table, with members and roles of `owner`, `admin`, `editor`,
@@ -39,7 +43,6 @@ connector, adopted version `1.0.0`. Nothing from it is copied into this reposito
   four stub-DB harnesses against `dist/`; nothing in it talks to a real PostgreSQL.
 * No CI workflow.
 * No migrations tooling. `db/init.sql` is applied idempotently on boot instead.
-* No rate limiting on the API.
 * No automatic backfill. Changing a project's embedding model never spends the user's
   OpenRouter credits on its own, by design.
 
@@ -60,8 +63,6 @@ Verified against PostgreSQL 16 with pgvector 0.6.0: the migration moves an older
 database's single vector per chunk into the new table, collapses case variants of a model
 name, is a no-op on every later boot, and search returns ranked rows on migrated data.
 
-## Next obvious step
+## Last change
 
-Surface coverage in the web app so a project owner can see that a switch left chunks
-pending, and update the MCP tool descriptions so an assistant explains an uncovered
-knowledge base instead of reporting it as empty.
+[[2026-12-23-code-optimization]]

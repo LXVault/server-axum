@@ -1,12 +1,12 @@
-import { Pool, type QueryResult, type QueryResultRow } from 'pg';
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import config from './env.js';
 
 // A single shared pool for the whole process. The connection string falls
 // back to a local default when DATABASE_URL is not provided.
 const pool = new Pool({
   connectionString: config.databaseUrl,
-  max: parseInt(process.env.PG_POOL_MAX ?? '', 10) || 10,
-  idleTimeoutMillis: parseInt(process.env.PG_IDLE_TIMEOUT ?? '', 10) || 30000,
+  max: config.pgPoolMax,
+  idleTimeoutMillis: config.pgIdleTimeout,
 });
 
 pool.on('error', (err: Error) => {
@@ -24,6 +24,26 @@ export function query<R extends QueryResultRow = QueryResultRow>(
   params?: unknown[]
 ): Promise<QueryResult<R>> {
   return pool.query<R>(text, params);
+}
+
+/**
+ * Run `work` inside one transaction: commit when it resolves, roll back and
+ * rethrow when it does not. Do the slow network calls before this, because it
+ * holds a pooled connection until `work` settles.
+ */
+export async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**

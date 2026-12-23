@@ -107,6 +107,15 @@ Local instructions, read from this repository rather than the connector:
 | Touch the database schema, an API route, a controller, or an embedding path | [`.agents/rules/repository.md`](.agents/rules/repository.md) |
 | Work in this codebase for the first time in a session | [`.agents/wiki/context/repository-map.md`](.agents/wiki/context/repository-map.md) |
 
+## State and history
+
+| File | Holds |
+|---|---|
+| [`.agents/state/project-status.md`](.agents/state/project-status.md) | What is true now. |
+| [`.agents/state/open-work.md`](.agents/state/open-work.md) | What is unfinished. |
+| [`.agents/state/known-issues.md`](.agents/state/known-issues.md) | What is broken. |
+| [`.agents/history/history-index.md`](.agents/history/history-index.md) | What changed, newest first. |
+
 ## Reading order
 
 `AGENTS.md`, then resolve the shared set, then
@@ -143,7 +152,9 @@ because continuity depends on it.
 * Local instructions go to `.agents/{folder}/{file}.md`.
 * Human documentation goes to `wiki/{folder}/{file-name}.md`.
 * Agent knowledge goes to `.agents/wiki/{type}/{file-name}.md`.
-* Memory goes to `.agents/memory/{type}/{file-name}.md`, indexes go to
+* The current state goes to `.agents/state/`, and a record of each change goes to
+  `.agents/history/{YYYY}/{MM}/{YYYY-MM-DD}-{slug}.md`. Older task records stay in
+  `.agents/memory/tasks/`. Indexes go to
   `.agents/index/{scope}-index.md`, and anything universal goes to the shared set.
 
 No `INDEX.md`, anywhere, ever.

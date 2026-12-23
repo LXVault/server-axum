@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import * as db from '../config/db.js';
+import { isUuid, loadAccess } from '../utils/documentAccess.js';
 import { canAdminister } from '../utils/roles.js';
 import { recordAudit } from '../utils/audit.js';
 import {
@@ -10,21 +11,7 @@ import {
   toVectorLiteral,
 } from '../utils/embeddings.js';
 import { getCoverage, listStoredModels, type StoredModel } from '../utils/embeddingCoverage.js';
-import { getDecryptedOpenRouterKey } from '../utils/userKeys.js';
-
-const { pool } = db;
-
-interface ModelProjectRow {
-  id: string;
-  title: string;
-  embedding_model: string | null;
-}
-
-interface ModelAccess {
-  project: ModelProjectRow;
-  canConfigure: boolean;
-  hasAccess: boolean;
-}
+import { getDecryptedOpenRouterKey, missingKeyMessage } from '../utils/userKeys.js';
 
 /** The model payload shared by the read and write endpoints. */
 interface ModelPayload {
@@ -34,46 +21,13 @@ interface ModelPayload {
   storedModels: StoredModel[];
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 // Ceiling on one backfill request. Each chunk costs a round trip to OpenRouter,
 // so an unbounded call on a large project would hold the connection open for
 // minutes and time out behind a proxy. The response reports what is left, and
 // the caller repeats until nothing is pending.
 export const BACKFILL_BATCH_LIMIT = 100;
 
-const NO_KEY_MESSAGE =
-  'No OpenRouter API key configured for your account. Add your own key in the ' +
-  'web app (Profile → OpenRouter API key) before generating embeddings.';
-
-function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_RE.test(value);
-}
-
-/**
- * Load a project plus the caller's configuration rights.
- * Only the owner or a member with the 'admin' role may change the model. Model
- * configuration is administration, not writing, so 'editor' does not reach it —
- * see src/utils/roles.js.
- */
-async function loadModelAccess(projectId: string, userId: string): Promise<ModelAccess | null> {
-  const { rows } = await db.query<ModelProjectRow & { is_owner: boolean; member_role: string | null }>(
-    `SELECT d.id,
-            d.title,
-            d.embedding_model,
-            (d.owner_id = $2) AS is_owner,
-            (SELECT dm.role FROM document_members dm
-              WHERE dm.document_id = d.id AND dm.user_id = $2) AS member_role
-     FROM documents d
-     WHERE d.id = $1`,
-    [projectId, userId]
-  );
-  if (!rows[0]) return null;
-  const { is_owner: isOwner, member_role: memberRole, ...project } = rows[0];
-  const canConfigure = canAdminister(isOwner, memberRole);
-  const hasAccess = isOwner || Boolean(memberRole);
-  return { project, canConfigure, hasAccess };
-}
+const NO_KEY_MESSAGE = missingKeyMessage('generating embeddings');
 
 /**
  * Assemble the model payload shared by the read and write endpoints: the
@@ -119,14 +73,14 @@ export async function getEmbeddingModel(
     const { id } = req.params;
     if (!isUuid(id)) return res.status(400).json({ error: 'Invalid project id' });
 
-    const access = await loadModelAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.hasAccess) {
+    if (!access.isOwner && !access.isMember) {
       return res.status(403).json({ error: 'You do not have access to this project' });
     }
 
-    const payload = await buildModelPayload(id, access.project.embedding_model);
-    return res.json({ ...payload, canConfigure: access.canConfigure });
+    const payload = await buildModelPayload(id, access.document.embedding_model);
+    return res.json({ ...payload, canConfigure: canAdminister(access.isOwner, access.memberRole) });
   } catch (err) {
     return next(err);
   }
@@ -160,9 +114,9 @@ export async function setEmbeddingModel(
     // Lower-cased before the write, so one model never gains a second spelling.
     const model = normalizeModelName(requested);
 
-    const access = await loadModelAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.canConfigure) {
+    if (!canAdminister(access.isOwner, access.memberRole)) {
       return res.status(403).json({
         error: 'Only the project owner or an admin can change the embedding model',
       });
@@ -181,7 +135,7 @@ export async function setEmbeddingModel(
       actionType: 'documents.set_embedding_model',
       resourceTable: 'documents',
       resourceId: id,
-      details: { from: normalizeModelName(access.project.embedding_model), to: model },
+      details: { from: normalizeModelName(access.document.embedding_model), to: model },
     });
 
     const payload = await buildModelPayload(id, rows[0].embedding_model);
@@ -208,15 +162,15 @@ export async function backfillEmbeddings(
     const { id } = req.params;
     if (!isUuid(id)) return res.status(400).json({ error: 'Invalid project id' });
 
-    const access = await loadModelAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.canConfigure) {
+    if (!canAdminister(access.isOwner, access.memberRole)) {
       return res.status(403).json({
         error: 'Only the project owner or an admin can generate embeddings',
       });
     }
 
-    const model = normalizeModelName(access.project.embedding_model);
+    const model = normalizeModelName(access.document.embedding_model);
     if (!model) {
       return res.status(400).json({
         error: 'This project has no usable embedding model set',
@@ -262,9 +216,7 @@ export async function backfillEmbeddings(
     }
 
     if (embedded.length > 0) {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
+      await db.withTransaction(async (client) => {
         for (const row of embedded) {
           // eslint-disable-next-line no-await-in-loop
           await client.query(
@@ -274,13 +226,7 @@ export async function backfillEmbeddings(
             [row.id, model, toVectorLiteral(row.vector), row.vector.length]
           );
         }
-        await client.query('COMMIT');
-      } catch (txErr) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw txErr;
-      } finally {
-        client.release();
-      }
+      });
     }
 
     await recordAudit({
@@ -338,15 +284,15 @@ export async function deleteModelEmbeddings(
     const model = normalizeModelName(req.params.model);
     if (!model) return res.status(400).json({ error: 'Invalid model name' });
 
-    const access = await loadModelAccess(id, req.user!.id);
+    const access = await loadAccess(id, req.user!.id);
     if (!access) return res.status(404).json({ error: 'Project not found' });
-    if (!access.canConfigure) {
+    if (!canAdminister(access.isOwner, access.memberRole)) {
       return res.status(403).json({
         error: 'Only the project owner or an admin can delete embeddings',
       });
     }
 
-    if (model === normalizeModelName(access.project.embedding_model)) {
+    if (model === normalizeModelName(access.document.embedding_model)) {
       return res.status(409).json({
         error:
           'That model is the one this project currently searches with. Select a ' +
@@ -375,7 +321,7 @@ export async function deleteModelEmbeddings(
       details: { model, removed: rowCount },
     });
 
-    const payload = await buildModelPayload(id, access.project.embedding_model);
+    const payload = await buildModelPayload(id, access.document.embedding_model);
     return res.json({ removed: rowCount, ...payload });
   } catch (err) {
     return next(err);

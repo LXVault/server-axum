@@ -104,6 +104,9 @@ export interface Config {
   nodeEnv: string;
   port: number;
   databaseUrl: string;
+  pgPoolMax: number;
+  pgIdleTimeout: number;
+  autoMigrate: boolean;
   jwtSecret: string;
   jwtExpiresIn: string;
   bcryptSaltRounds: number;
@@ -124,6 +127,9 @@ const config = {
   databaseUrl:
     process.env.DATABASE_URL ||
     'postgresql://mcp_user:mcp_password@localhost:5432/mcp_rag',
+  pgPoolMax: parseInt(process.env.PG_POOL_MAX ?? '', 10) || 10,
+  pgIdleTimeout: parseInt(process.env.PG_IDLE_TIMEOUT ?? '', 10) || 30000,
+  autoMigrate: process.env.AUTO_MIGRATE !== 'false',
 
   jwtSecret: process.env.JWT_SECRET || 'default_jwt_secret_for_development',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
