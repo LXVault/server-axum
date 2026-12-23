@@ -47,7 +47,8 @@ Request flow is `src/index.ts` to `src/app.ts` to `src/routes/` to `src/controll
   throw for expected conditions, they `return res.status(...)`.
 * **Utils** hold logic shared by more than one controller. Anything both the web path and
   the MCP path need goes here so the two behave identically. File ingestion is the worked
-  example: `src/utils/fileIngest.ts` is called by both `fileController` and `mcpController`.
+  example: `src/utils/fileIngest.ts` is called by both `fileController` and
+  `mcpKnowledgeController`.
 * Every source file is strict TypeScript under `src/`, compiled by `tsc` to CommonJS in
   `dist/`. Relative imports carry `.js`. Keep the CommonJS output: the verification
   harnesses stub the pool through `require.cache`.
@@ -71,8 +72,8 @@ id, or a role as a parameter.
 `canWrite(isOwner, role)` and `canAdminister(isOwner, role)` are the only two questions the
 application asks, and they take ownership as a separate flag because the owner is
 `documents.owner_id` and not a role. `assertProjectWrite` and `assertProjectAdmin` in
-`src/controllers/mcpController.ts` are callers of those, not the definition, and the web
-path in `documentController.js` calls the same two. An inline `isOwner || role === 'admin'`
+`src/utils/tokenAccess.ts` are callers of those, not the definition, and the web
+path in `documentController.ts` calls the same two. An inline `isOwner || role === 'admin'`
 puts back the bug that file exists to prevent.
 
 ## Embeddings

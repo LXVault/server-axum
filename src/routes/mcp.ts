@@ -6,14 +6,12 @@ import { requireApiToken } from '../middleware/apiToken.js';
 import {
   me,
   getProject,
-  search,
-  addKnowledge,
   createProject,
   updateProjectTitle,
   updateProjectDescription,
   addProjectMember,
-  uploadFile,
 } from '../controllers/mcpController.js';
+import { addKnowledge, search, uploadFile } from '../controllers/mcpKnowledgeController.js';
 
 const router: Router = express.Router();
 

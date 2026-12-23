@@ -26,8 +26,8 @@ routes under `/api`. Concepts and vocabulary:
 | `src/config/migrate.ts` | Reads `db/init.sql` and applies it on boot unless `AUTO_MIGRATE=false`. |
 | `src/types/` | `http.ts`: shared shapes and `httpError()`. `express.d.ts`: `req.user`, `req.apiToken`, `req.documentAccess`. |
 | `src/routes/` | Path to controller wiring, one file per feature, aggregated by `routes/index.js`. |
-| `src/controllers/` | Validation, authorization and SQL. |
-| `src/utils/` | Logic shared by more than one controller: embeddings, file ingestion, crypto (scrypt + AES-256-GCM for stored secrets), JWT, audit, user keys, API tokens, roles, document access, members. |
+| `src/controllers/` | Validation, authorization and SQL. The MCP surface is two files: `mcpController.ts` for the project and its members, `mcpKnowledgeController.ts` for search and ingestion. |
+| `src/utils/` | Logic shared by more than one controller: embeddings, file ingestion, crypto (scrypt + AES-256-GCM for stored secrets), JWT, audit, user keys, API tokens, roles, document access, the MCP token guards, members. |
 | `src/middleware/` | `auth.ts` for JWT, `apiToken.ts` for per project tokens, `documentAccess.ts` for project authorization ahead of the upload parser, `rateLimit.ts` for the request budgets. |
 | `db/init.sql` | The one and only schema definition. Idempotent by construction. |
 
