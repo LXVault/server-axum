@@ -11,9 +11,10 @@ The current state only. What is unfinished is in [[open-work]], what is broken i
 
 ## What exists
 
-A working Express.js backend in strict TypeScript. `src/` compiles with `tsc` to CommonJS
-in `dist/`, which is what `npm start` and the Docker image run; `npm run dev` runs the
-source through `tsx watch`. Checked against the repository on 2026-12-23.
+A working backend in Rust on axum. It compiles to one file, `mcp-rag-server`, which carries
+the schema and is all the Docker image runs. It replaced an Express server with the same
+routes, answers, schema and environment variables. Checked against the repository on
+2026-12-23.
 
 * Auth: register, login, JWT sessions, bcrypt password hashes.
 * Projects: the `documents` table, with members and roles of `owner`, `admin`, `editor`,
@@ -28,8 +29,8 @@ source through `tsx watch`. Checked against the repository on 2026-12-23.
 
 ## Stack
 
-Node 22 with TypeScript 7 and Express 5, `pg`, PostgreSQL with pgvector, `multer` for uploads, `pdf-parse` for
-PDF text, `jsonwebtoken` and `bcryptjs` for auth. Embeddings come from OpenRouter's
+Rust 1.97 with axum and tokio, sqlx for PostgreSQL with pgvector, `pdf-extract` and `lopdf`
+for PDF text, `jsonwebtoken` and `bcrypt` for auth, `aes-gcm` and `scrypt` for stored keys. Embeddings come from OpenRouter's
 OpenAI compatible endpoint using each user's own key.
 
 ## Shared instruction set
@@ -39,9 +40,7 @@ connector, adopted version `1.0.0`. Nothing from it is copied into this reposito
 
 ## What is not built
 
-* No linter configuration. `npm test` builds, type-checks, runs unit tests and runs the
-  four stub-DB harnesses against `dist/`; nothing in it talks to a real PostgreSQL.
-* No CI workflow.
+* No CI workflow, so nothing runs the tests unless a person or an agent does.
 * No migrations tooling. `db/init.sql` is applied idempotently on boot instead.
 * No automatic backfill. Changing a project's embedding model never spends the user's
   OpenRouter credits on its own, by design.
@@ -65,4 +64,4 @@ name, is a no-op on every later boot, and search returns ranked rows on migrated
 
 ## Last change
 
-[[2026-12-23-code-optimization]]
+[[2026-12-23-rust-server]]

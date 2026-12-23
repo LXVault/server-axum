@@ -2,21 +2,14 @@
 
 ## The image
 
-`Dockerfile` is a four stage build on `node:22-slim`:
+`Dockerfile` has two stages:
 
-1. **base** sets `/app` as the working directory and `NODE_ENV=production`.
-2. **deps** copies `package*.json` and runs `npm ci --omit=dev`, so the dependency
-   layer is cached and rebuilt only when the manifest changes, and so the image installs
-   exactly the tree that was audited rather than resolving version ranges again at build
-   time. Node 20 reached end of life in April 2026, so the previous base image no longer
-   received security fixes.
-3. **build** installs every dependency with `npm ci --include=dev`, because the base
-   stage's `NODE_ENV=production` would otherwise skip the TypeScript compiler, then runs
-   `npm run build` to compile `src/` into `dist/`.
-4. **runtime** copies the production `node_modules`, the repository, and `dist/` from the
-   build stage, exposes `4000`, drops to the unprivileged `node` user shipped with the
-   base image, and runs `node dist/index.js`. `.dockerignore` excludes any local `dist/`,
-   so the image always carries what the build stage compiled.
+1. **build**, on `rust:1.97-slim-trixie`, compiles the dependencies first against an empty
+   program, so Docker reuses that layer until `Cargo.toml` or `Cargo.lock` changes. Then it
+   compiles the server. Both use `--locked`, so the image is built from exactly the versions
+   in `Cargo.lock`.
+2. **runtime**, on `debian:trixie-slim`, holds the CA certificates and the one compiled file. It
+   exposes `4000` and runs `mcp-rag-server` as the unprivileged `nobody` user.
 
 ```
 docker build -t mcp-rag-server .
@@ -24,33 +17,46 @@ docker run --rm -p 4000:4000 \
   -e DATABASE_URL='postgresql://user:pass@host:5432/mcp_rag' \
   -e JWT_SECRET='...' \
   -e ENCRYPTION_KEY='...' \
+  -e CORS_ORIGIN='https://your-web-app.example.com' \
   mcp-rag-server
 ```
 
-Because the base stage sets `NODE_ENV=production`, the image runs with the secrets guard
-armed: if `JWT_SECRET`, `ENCRYPTION_KEY` or `DATABASE_URL` is missing or still holds its
-published default, the process exits at startup rather than serving. Passing the three
-variables above is what makes the container start.
+The image sets `NODE_ENV=production`, so it runs with the guards armed: if `JWT_SECRET`,
+`ENCRYPTION_KEY` or `DATABASE_URL` is missing or still holds its published default, the
+process exits at startup rather than serving.
+
+A first build compiles every dependency and takes several minutes. Later builds that change
+only `src/` take a fraction of that.
 
 ## What it expects at runtime
 
 A reachable PostgreSQL with pgvector, and the variables in [env.md](env.md). The container
 carries no database of its own.
 
-**The schema applies itself on boot.** `dist/index.js`, compiled from `src/index.ts`, calls `runMigrations` from `src/config/migrate.ts` after the
-listener starts, so a fresh database needs no init step, no entrypoint script and no
-init container. This is why the deployment works on managed platforms such as Render,
-which offer no hook to run SQL before the process starts.
+**The schema applies itself on boot.** `db/init.sql` is compiled into the program, which
+applies it after it starts to listen. A fresh database needs no init step, no entrypoint
+script and no init container, so this works on managed platforms such as Render, which offer
+no hook to run SQL before the process starts.
 
 ## What is not in the image
 
-`.dockerignore` excludes `node_modules`, `.git`, `.env` files, build output, coverage, and
-every `*.md` file. Documentation and the agent instruction set therefore never ship in the
-image, which keeps it small and keeps repository metadata out of a deployed artifact.
+The runtime stage copies only the program and the CA certificates from the build stage, so no source, documentation or
+toolchain ships. `.dockerignore` keeps the same things, and `.env` files, out of the build.
+
+## Moving a Render service from the Node version
+
+* **A service that builds the `Dockerfile`** needs no change. It builds the new one on the
+  next deploy. If its `DATABASE_URL` goes through a transaction-mode pooler, read the note in
+  [env.md](env.md) first.
+* **A service on Render's Node runtime** cannot build this version, because there is no
+  `package.json`. Change its runtime to Docker before deploying. Render's API and Blueprints
+  can change it; see
+  [Render's note](https://render.com/changelog/change-an-existing-services-runtime-via-api-or-blueprint.md).
+  Creating a second service from this repository and moving the address over works too.
+
+The environment variables, the port and the health check path stay the same.
 
 ## No compose file
 
 A `docker-compose.yml.example` existed early on and was removed in favour of deploying to
-Render. `.env.example` still mentions compose in a couple of comments; those are historical
-and there is nothing in this repository to run with it. Bring up a database yourself and
-point `DATABASE_URL` at it.
+Render. Bring up a database yourself and point `DATABASE_URL` at it.

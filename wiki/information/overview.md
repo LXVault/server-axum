@@ -1,6 +1,6 @@
 # Overview
 
-`mcp-rag-server` is the Express.js backend for the MCP Server with Knowledge Base (RAG)
+`mcp-rag-server` is the Rust (axum) backend for the MCP Server with Knowledge Base (RAG)
 feature. It stores projects and their knowledge, embeds text into vectors, answers semantic
 search, and records who did what.
 
@@ -18,8 +18,8 @@ Two clients talk to it, both over the same `/api` surface:
 They are the same thing; the table name predates the product naming.
 
 **Member and role.** A project has one owner plus any number of members. Roles are
-`admin`, `editor` and `viewer`. The owner and admins may change the project, add members,
-upload files and change the embedding model. Everyone with access may read and search.
+`admin`, `editor` and `viewer`. The owner, admins and editors may change the project and
+upload files. Only the owner and admins may add members and change the embedding model. Everyone with access may read and search.
 
 **File.** A source document uploaded into a project: `.md`, `.txt` or `.pdf`. The file row
 in `document_files` is the record of what the knowledge base was built from. Deleting it

@@ -1,12 +1,12 @@
-node_modules
-npm-debug.log
+target
 .git
 .gitignore
 .env
 .env.*
-dist
-build
-coverage
+.agents
+.claude
+tests
+wiki
 docker-compose.yml
 docker-compose.yml.example
 *.md

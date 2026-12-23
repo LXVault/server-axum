@@ -5,7 +5,7 @@ description: Entry point for the mcp-rag-server backend. Resolves the shared ins
 
 # AGENTS
 
-This repository is `mcp-rag-server`, the Express.js backend for the MCP Server with
+This repository is `mcp-rag-server`, the Rust (axum) backend for the MCP Server with
 Knowledge Base (RAG) feature. It serves a JSON API over PostgreSQL with pgvector: user
 accounts and JWT sessions, projects (stored as `documents`) with members and per project
 execution tokens, knowledge file ingestion into embedded chunks, semantic search, and an
@@ -104,7 +104,7 @@ Local instructions, read from this repository rather than the connector:
 
 | When you are about to… | Read |
 |---|---|
-| Touch the database schema, an API route, a controller, or an embedding path | [`.agents/rules/repository.md`](.agents/rules/repository.md) |
+| Touch the database schema, an API route, a handler, or an embedding path | [`.agents/rules/repository.md`](.agents/rules/repository.md) |
 | Work in this codebase for the first time in a session | [`.agents/wiki/context/repository-map.md`](.agents/wiki/context/repository-map.md) |
 
 ## State and history
@@ -191,7 +191,7 @@ verified. Memory under `.agents/memory/` is written freely and automatically —
 ## Version rule
 
 Never change this project's version without explicit user approval. That covers
-`package.json`, any tag, and creating a new `wiki/logs/{Major}/{Minor}/{Patch}/`
+`Cargo.toml`, any tag, and creating a new `wiki/logs/{Major}/{Minor}/{Patch}/`
 directory, which is itself a version claim. Canonical:
 `{shared}/rules/versioning.md`.
 

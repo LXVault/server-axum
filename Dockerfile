@@ -1,39 +1,27 @@
-# ---- Base image ----
-# node:20 reached end of life in April 2026, so the previous tag here no
-# longer receives security fixes. node:22 is the line this was verified on.
-FROM node:22-slim AS base
-WORKDIR /app
-ENV NODE_ENV=production
-
-# ---- Dependencies ----
-# Install production dependencies first to leverage Docker layer caching.
-# `npm ci` installs exactly what package-lock.json pins and fails if the two
-# disagree. `npm install` was resolving ranges at build time, so the image
-# could contain a different tree than the one that was audited.
-FROM base AS deps
-COPY package*.json ./
-RUN npm ci --omit=dev
-
 # ---- Build ----
-# The source is TypeScript and compiles to dist/. The compiler is a dev
-# dependency, and NODE_ENV=production makes `npm ci` skip those, so this stage
-# asks for them explicitly. Nothing from it but dist/ reaches the runtime image.
-FROM base AS build
-COPY package*.json ./
-RUN npm ci --include=dev
-COPY tsconfig.json ./
+FROM rust:1.97-slim-trixie AS build
+WORKDIR /app
+
+# Compile the dependencies on their own first, against an empty program, so Docker
+# reuses that layer until Cargo.toml or Cargo.lock changes. `--locked` builds
+# exactly what Cargo.lock pins and fails if the two disagree.
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked
+
+# `touch` because cargo compares times, and the copied file can be older than the
+# empty program it replaces.
 COPY src ./src
-RUN npm run build
+COPY db ./db
+RUN touch src/main.rs && cargo build --release --locked
 
 # ---- Runtime ----
-FROM base AS runtime
-# Run as the unprivileged user shipped with the node image.
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-# dist/ is excluded by .dockerignore, so the compiled output comes from the
-# build stage rather than from whatever the build host has lying around.
-COPY --from=build /app/dist ./dist
+FROM debian:trixie-slim AS runtime
+# To check OpenRouter's certificate. The database driver has its own list.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# The schema and every dependency are inside this one file.
+COPY --from=build /app/target/release/mcp-rag-server /usr/local/bin/mcp-rag-server
 
+ENV NODE_ENV=production
 EXPOSE 4000
-USER node
-CMD ["node", "dist/index.js"]
+USER nobody
+CMD ["mcp-rag-server"]
