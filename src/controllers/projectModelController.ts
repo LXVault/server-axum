@@ -8,8 +8,8 @@ import {
   isConventionalModelId,
   normalizeModelName,
   embedText,
-  toVectorLiteral,
 } from '../utils/embeddings.js';
+import { insertEmbeddings } from '../utils/chunkStore.js';
 import { getCoverage, listStoredModels, type StoredModel } from '../utils/embeddingCoverage.js';
 import { getDecryptedOpenRouterKey, missingKeyMessage } from '../utils/userKeys.js';
 
@@ -194,13 +194,13 @@ export async function backfillEmbeddings(
 
     // Embed outside any transaction: these are slow network calls and holding a
     // connection across them is what the ingestion path already avoids.
-    const embedded: Array<{ id: string; vector: number[] }> = [];
+    const embedded: Array<{ chunkId: string; vector: number[] }> = [];
     const failed: Array<{ id: string }> = [];
     for (const chunk of pending) {
       try {
         // eslint-disable-next-line no-await-in-loop
         const vector = await embedText({ apiKey, model, input: chunk.content });
-        embedded.push({ id: chunk.id, vector });
+        embedded.push({ chunkId: chunk.id, vector });
       } catch (embedErr) {
         // Record and stop. A repeated failure is usually the key or the model,
         // so continuing would spend the user's credits on the same error. The
@@ -216,17 +216,7 @@ export async function backfillEmbeddings(
     }
 
     if (embedded.length > 0) {
-      await db.withTransaction(async (client) => {
-        for (const row of embedded) {
-          // eslint-disable-next-line no-await-in-loop
-          await client.query(
-            `INSERT INTO document_chunk_embeddings (chunk_id, model_name, embedding, dimensions)
-             VALUES ($1, $2, $3::vector, $4)
-             ON CONFLICT (chunk_id, model_name) DO NOTHING`,
-            [row.id, model, toVectorLiteral(row.vector), row.vector.length]
-          );
-        }
-      });
+      await db.withTransaction((client) => insertEmbeddings(client, model, embedded));
     }
 
     await recordAudit({

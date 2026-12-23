@@ -4,7 +4,8 @@
 // entry points behave identically.
 
 import { withTransaction } from '../config/db.js';
-import { embedText, toVectorLiteral, normalizeModelName } from './embeddings.js';
+import { insertChunks } from './chunkStore.js';
+import { embedText, normalizeModelName } from './embeddings.js';
 import { httpError } from '../types/http.js';
 
 /** Arguments to {@link ingestFile}. */
@@ -213,10 +214,10 @@ export async function ingestFile({
 
   // Embed every chunk up front (network) before opening the transaction, so we
   // don't hold a DB connection open across slow OpenRouter calls.
-  const vectors: number[][] = [];
-  for (const piece of chunks) {
+  const embedded: Array<{ content: string; vector: number[] }> = [];
+  for (const content of chunks) {
     // eslint-disable-next-line no-await-in-loop
-    vectors.push(await embedText({ apiKey, model: modelName, input: piece }));
+    embedded.push({ content, vector: await embedText({ apiKey, model: modelName, input: content }) });
   }
 
   return withTransaction(async (client) => {
@@ -228,34 +229,7 @@ export async function ingestFile({
     );
     const file = fileRes.rows[0];
 
-    // Continue chunk_index from whatever already exists on the project.
-    const idxRes = await client.query<{ next: number }>(
-      `SELECT COALESCE(MAX(chunk_index) + 1, 0) AS next FROM document_chunks WHERE document_id = $1`,
-      [projectId]
-    );
-    let nextIndex = idxRes.rows[0].next;
-
-    // Content and vector are two rows now. The chunk is the durable record; the
-    // embedding is one model's view of it, and a later model adds a row here
-    // rather than replacing anything.
-    for (let i = 0; i < chunks.length; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      const chunkRes = await client.query<{ id: string }>(
-        `INSERT INTO document_chunks (document_id, file_id, content, chunk_index)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id`,
-        [projectId, file.id, chunks[i], nextIndex]
-      );
-
-      // eslint-disable-next-line no-await-in-loop
-      await client.query(
-        `INSERT INTO document_chunk_embeddings (chunk_id, model_name, embedding, dimensions)
-         VALUES ($1, $2, $3::vector, $4)
-         ON CONFLICT (chunk_id, model_name) DO NOTHING`,
-        [chunkRes.rows[0].id, modelName, toVectorLiteral(vectors[i]), vectors[i].length]
-      );
-      nextIndex += 1;
-    }
+    await insertChunks(client, { projectId, fileId: file.id, modelName, chunks: embedded });
 
     await client.query(
       `UPDATE documents SET updated_at = CURRENT_TIMESTAMP WHERE id = $1`,

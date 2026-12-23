@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import * as db from '../config/db.js';
 import { recordAudit } from '../utils/audit.js';
 import { embedText, toVectorLiteral, normalizeModelName } from '../utils/embeddings.js';
+import { insertChunks } from '../utils/chunkStore.js';
 import { getCoverage } from '../utils/embeddingCoverage.js';
 import { getDecryptedOpenRouterKey, missingKeyMessage } from '../utils/userKeys.js';
 import { ingestFile, ALLOWED_EXTENSIONS, isAllowedFilename } from '../utils/fileIngest.js';
@@ -9,14 +10,6 @@ import { loadAccess } from '../utils/documentAccess.js';
 import { findUserByIdentifier, upsertMember } from '../utils/members.js';
 import { canAdminister, isMemberRole, MEMBER_ROLES } from '../utils/roles.js';
 import { httpError, type DocumentAccess } from '../types/http.js';
-
-interface ChunkRow {
-  id: string;
-  chunk_index: number;
-  content: string;
-  created_at: Date;
-  embedding_model?: string | null;
-}
 
 interface ProjectSummaryRow {
   id: string;
@@ -234,32 +227,21 @@ export async function addKnowledge(
 
     // Content and vector are separate rows, written together so a chunk is
     // never stored without the embedding this request just paid for.
-    const chunk = await db.withTransaction(async (client) => {
-      const { rows } = await client.query<ChunkRow>(
-        `INSERT INTO document_chunks (document_id, content, chunk_index)
-         VALUES (
-           $1,
-           $2,
-           COALESCE(
-             (SELECT MAX(chunk_index) + 1 FROM document_chunks WHERE document_id = $1),
-             0
-           )
-         )
-         RETURNING id, chunk_index, content, created_at`,
-        [projectId, text]
-      );
-
-      await client.query(
-        `INSERT INTO document_chunk_embeddings (chunk_id, model_name, embedding, dimensions)
-         VALUES ($1, $2, $3::vector, $4)
-         ON CONFLICT (chunk_id, model_name) DO NOTHING`,
-        [rows[0].id, model, toVectorLiteral(vector), vector.length]
-      );
-
-      return rows[0];
-    });
-
-    chunk.embedding_model = model;
+    const [stored] = await db.withTransaction((client) =>
+      insertChunks(client, {
+        projectId,
+        fileId: null,
+        modelName: model,
+        chunks: [{ content: text, vector }],
+      })
+    );
+    const chunk = {
+      id: stored.id,
+      chunk_index: stored.chunk_index,
+      content: text,
+      created_at: stored.created_at,
+      embedding_model: model,
+    };
 
     await recordAudit({
       userId,

@@ -11,6 +11,7 @@ import {
   normalizeModelName,
   toVectorLiteral,
 } from '../src/utils/embeddings.js';
+import { batchesOf } from '../src/utils/chunkStore.js';
 import { chunkText, extOf, isAllowedFilename, MAX_CHUNKS_PER_FILE } from '../src/utils/fileIngest.js';
 import { generateRawToken, hashToken, TOKEN_PREFIX } from '../src/utils/apiToken.js';
 import { signToken, tokenVersion, verifyToken } from '../src/utils/jwt.js';
@@ -53,6 +54,12 @@ test('embeddings: model names are normalized and validated', () => {
   assert.equal(isValidModelId('x'.repeat(101)), false);
 
   assert.equal(toVectorLiteral([1, 2.5, -3]), '[1,2.5,-3]');
+});
+
+test('chunkStore: batches keep order and lose nothing', () => {
+  assert.deepEqual(batchesOf([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(batchesOf([1, 2], 2), [[1, 2]]);
+  assert.deepEqual(batchesOf([], 2), []);
 });
 
 test('fileIngest: extensions and chunking', () => {
