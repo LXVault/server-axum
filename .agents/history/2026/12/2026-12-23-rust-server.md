@@ -21,7 +21,7 @@ they are. `client-reactjs` and `mcp` change only their references to this reposi
 
 | # | Title | Scope | Branch | PR |
 |---|---|---|---|---|
-| 1 | Rust server | Everything in this repository | `refactor/axum-server` | |
+| 1 | Rust server | Everything in this repository | `refactor/axum-server` | #25 |
 | 2 | Release | Version, changelog, closing entry | `release/{version}` | |
 
 The rewrite is one pull request because half a server cannot run. It waits for the owner to
