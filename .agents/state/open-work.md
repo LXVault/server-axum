@@ -7,5 +7,4 @@ updated: 2026-12-23
 
 # Open Work
 
-* Code optimization, in review: [[2026-12-23-code-optimization]]. The release that carries it needs a
-  version the owner has approved.
+Nothing is in flight.

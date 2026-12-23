@@ -31,12 +31,12 @@ The owner asked for the audit on 2026-12-23. Part of a coordinated change with
 
 | # | Title | Scope | Branch | PR |
 |---|---|---|---|---|
-| 1 | One home for shared logic | Access query, id check, member writes, missing-key message, transactions, environment | `refactor/project-access` | |
-| 2 | Batched inserts | Chunks and vectors written in batches | `perf/embedding-insert` | |
-| 3 | Split the MCP controller | Token guards, project and knowledge handlers in their own files | `refactor/mcp-controller` | |
+| 1 | One home for shared logic | Access query, id check, member writes, missing-key message, transactions, environment | `refactor/project-access` | #21 |
+| 2 | Batched inserts | Chunks and vectors written in batches | `perf/embedding-insert` | #22 |
+| 3 | Split the MCP controller | Token guards, project and knowledge handlers in their own files | `refactor/mcp-controller` | #23 |
+| 4 | Release 3.0.1 | Version, changelog, closing entry | `release/3.0.1` | |
 
-Each branch stacks on the one before it. A release is proposed to the owner, not planned
-here, because a version needs their approval.
+The owner approved merging and version `3.0.1` on 2026-12-23.
 
 ## Not changing
 
@@ -74,6 +74,10 @@ here, because a version needs their approval.
   `src/controllers/mcpKnowledgeController.ts`, and the token guards to
   `src/utils/tokenAccess.ts`. The handler bodies did not change.
 * The paths in `.agents/rules/repository.md` follow the move. No rule changed.
+
+### Task 4: `release/3.0.1`
+
+Patch release: no interface changed. The changelog is `wiki/logs/3/0/1/CHANGELOG.md`.
 
 ## Verification
 
