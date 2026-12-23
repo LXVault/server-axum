@@ -67,3 +67,18 @@ here, because a version needs their approval.
 * Measured on a 935-chunk upload against a local PostgreSQL 16: 1,879 statements before, 28
   after. The gain grows with the distance to the database, since each statement is a round
   trip.
+
+### Task 3: `refactor/mcp-controller`
+
+* `mcpController.ts` keeps the project handlers. Search, add-knowledge and upload moved to
+  `src/controllers/mcpKnowledgeController.ts`, and the token guards to
+  `src/utils/tokenAccess.ts`. The handler bodies did not change.
+* The paths in `.agents/rules/repository.md` follow the move. No rule changed.
+
+## Verification
+
+`npm test` passes. 214 requests, covering every MCP route and the project, member, token,
+file and model routes as owner, admin, editor, viewer and non-member, were sent to the code
+before and after against PostgreSQL 16 with pgvector 0.6.0 and a stub embeddings server. The
+responses, chunks, vectors, audit rows and members match, apart from the role order noted
+under task 1.
